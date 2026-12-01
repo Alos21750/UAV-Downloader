@@ -577,6 +577,12 @@ class SiteHuangguo(M3U8Crawler):
         self._media_origin = (source_parts.hostname.lower(), source_parts.port or 443)
         self._m3u8url = source
 
+    def _snapshot_playlist_state(self):
+        snapshot = super()._snapshot_playlist_state()
+        snapshot['_cdn'] = dict(getattr(self, '_cdn', None) or {})
+        snapshot['_media_origin'] = getattr(self, '_media_origin', None)
+        return snapshot
+
     def _media_headers(self, url):
         p = _parts(url)
         if not p:
