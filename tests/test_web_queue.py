@@ -16,6 +16,27 @@ TOKEN = 'test-only-Z9k2W5m8P3r6D1v4J7x0N2c5'
 URL = 'https://jable.tv/videos/test-123/'
 
 
+def test_polling_snapshots_are_detached_and_keep_the_job_schema(tmp_path):
+    q = QueueManager(tmp_path / 'out', tmp_path / 'state', autostart=False)
+    [added] = q.add([{'url': URL}])
+    old = q.snapshot()
+    row = old['jobs'][0]
+    assert row == added and row is not added
+    # The snapshot fast path must be updated if another mutable field is added.
+    assert all(type(v) in (str, int, float, bool, type(None))
+               for k, v in row.items() if k != 'logs')
+    assert all(isinstance(v, str) for v in row['logs'])
+    added['logs'].clear()
+    row['logs'].append('local')
+    row['speed_bps'] = 123
+    old['jobs'].clear()
+    job = q.snapshot()['jobs'][0]
+    assert job['logs'] == ['queued'] and job['speed_bps'] == 0
+    q.cancel(job['id'])
+    assert job['status'] == 'pending' and job['logs'] == ['queued']
+    assert q.snapshot()['jobs'][0]['logs'] == ['queued', 'cancelled']
+
+
 def wait_for(predicate):
     until = time.monotonic() + 4
     while time.monotonic() < until:

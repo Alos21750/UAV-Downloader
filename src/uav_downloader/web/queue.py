@@ -196,8 +196,15 @@ class QueueManager:
 
     def snapshot(self):
         with self._condition:
-            return {'jobs': copy.deepcopy(self._jobs), 'halted': self._halted,
+            return {'jobs': self._client_rows(self._jobs), 'halted': self._halted,
                     'worker_limit': 1}
+
+    @staticmethod
+    def _client_rows(jobs):
+        # The validated job model contains scalars and one list of strings.
+        # Detach both levels without a recursive deepcopy on every UI poll
+        # while the worker's progress lock is held.
+        return [{**job, 'logs': job['logs'].copy()} for job in jobs]
 
     def add(self, batch):
         if not isinstance(batch, list) or not 1 <= len(batch) <= 100:
@@ -213,7 +220,7 @@ class QueueManager:
                 del self._jobs[-len(jobs):]
                 raise
             self._condition.notify_all()
-            return copy.deepcopy(jobs)
+            return self._client_rows(jobs)
 
     def _find(self, identity):
         for job in self._jobs:

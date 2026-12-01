@@ -16,6 +16,7 @@ import queue
 import concurrent.futures
 import uuid
 import tkinter as tk
+from itertools import chain, islice
 from tkinter import filedialog, messagebox
 from typing import Optional
 from urllib.parse import urlsplit
@@ -153,10 +154,19 @@ _SUBTITLE_STATE_BY_STAGE = {
 
 
 def _visible_window(items, cap):
-    ordered = sorted(
-        enumerate(items),
-        key=lambda pair: (_STATE_PRIORITY.get(pair[1].state, 8), pair[0]))
-    return [item for _, item in ordered[:cap]]
+    if cap <= 0:
+        return []
+    # Stable within each priority, like the queue itself. A long history
+    # never needs more than cap candidates of any one priority.
+    buckets = [[] for _ in range(max(_STATE_PRIORITY.values()) + 1)]
+    for item in items:
+        rank = _STATE_PRIORITY.get(item.state, 8)
+        bucket = buckets[rank]
+        if len(bucket) < cap:
+            bucket.append(item)
+            if rank == 0 and len(bucket) == cap:
+                return bucket
+    return list(islice(chain.from_iterable(buckets), cap))
 
 
 def _select_persist(items, cap):
@@ -5044,6 +5054,8 @@ class ModernApp(ctk.CTk):
         self._refresh_downloads(schedule=False)
 
     def _filtered_download_items(self, items):
+        if self._dl_filter == 'all':
+            return items  # Already a private list snapshot from get_items().
         return filter_items(items, self._dl_filter)
 
     def _notify_batch_complete(self):
@@ -5366,13 +5378,15 @@ class ModernApp(ctk.CTk):
                 pass
             self._dl_footer_lbl = None
 
-    def _build_visible_rows(self, visible: list[DownloadItem]) -> bool:
+    def _build_visible_rows(self, visible: list[DownloadItem], *,
+                            update_existing: bool = True) -> bool:
         built = 0
         more_to_build = False
         for item in visible:
             widgets = self._dl_rows.get(item.url)
             if widgets is not None:
-                self._update_dl_row(widgets, item)
+                if update_existing:
+                    self._update_dl_row(widgets, item)
                 continue
             if built >= ROW_BUILD_BUDGET:
                 more_to_build = True
@@ -5418,7 +5432,9 @@ class ModernApp(ctk.CTk):
                 self._sync_dl_footer(0)
                 return
 
-            more_to_build = self._build_visible_rows(visible)
+            # This 20 ms callback only fills missing rows. The regular tick
+            # refreshes existing rows, including any worker progress changes.
+            more_to_build = self._build_visible_rows(visible, update_existing=False)
             self._sync_dl_footer(len(items) - len(visible))
             if more_to_build:
                 self._arm_dl_drain()
