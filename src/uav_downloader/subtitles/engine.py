@@ -1684,12 +1684,9 @@ def _build_recognition_windows(
             or span_limit + 2.0 * padding > window_limit):
         raise SubtitleError('Speech detection settings are invalid')
 
-    source = list(islands)
-    if not source:
-        return []
-    groups: list[SpeechIsland] = []
+    runs: list[SpeechIsland] = []
     previous_start = -1.0
-    for value in source:
+    for value in islands:
         try:
             start = float(value.start)
             end = float(value.end)
@@ -1700,26 +1697,39 @@ def _build_recognition_windows(
                 or start < 0.0 or end <= start or end > duration + 0.5
                 or start < previous_start):
             raise SubtitleError('Speech detection returned invalid timing')
-        start = min(start, duration)
-        end = min(end, duration)
-        if end - start > window_limit:
-            # The VAD helper may extend a max-length segment by its configured
-            # speech padding. Trim only that small symmetric margin.
-            excess = end - start - window_limit
-            if excess > 2.0 * VAD_SPEECH_PAD_MS / 1000.0 + 1e-6:
-                raise SubtitleError(
-                    'Speech detection returned invalid timing')
-            start += excess / 2.0
-            end -= excess / 2.0
         previous_start = start
-        if (
-                groups
-                and start - groups[-1].end <= gap_limit
-                and end - groups[-1].start <= span_limit):
-            groups[-1] = SpeechIsland(
-                groups[-1].start, max(groups[-1].end, end))
+        end = min(end, duration)
+        if start >= end:
+            continue  # Within the helper's tolerated rounding margin at EOF.
+        if runs and start < runs[-1].end:
+            runs[-1] = SpeechIsland(runs[-1].start, max(runs[-1].end, end))
         else:
-            groups.append(SpeechIsland(start, end))
+            if len(runs) >= MAX_VAD_ISLANDS:
+                raise SubtitleError('Speech detection returned too many segments')
+            runs.append(SpeechIsland(start, end))
+
+    groups: list[SpeechIsland] = []
+    for run in runs:
+        length = run.end - run.start
+        if length > window_limit:
+            # A VAD maximum is a hint, not a timestamp invariant. Distribute
+            # continuous speech evenly rather than feeding ASR a tiny tail.
+            ratio = length / window_limit
+            if ratio > MAX_VAD_ISLANDS - len(groups):
+                raise SubtitleError('Speech detection returned too many segments')
+            count = math.ceil(ratio)
+            left = run.start
+            for i in range(1, count + 1):
+                right = run.end if i == count else run.start + length * (i / count)
+                groups.append(SpeechIsland(left, right))
+                left = right
+        elif (groups and run.start - groups[-1].end <= gap_limit
+              and run.end - groups[-1].start <= span_limit):
+            groups[-1] = SpeechIsland(groups[-1].start, run.end)
+        else:
+            if len(groups) >= MAX_VAD_ISLANDS:
+                raise SubtitleError('Speech detection returned too many segments')
+            groups.append(run)
 
     windows: list[SpeechIsland] = []
     for group in groups:

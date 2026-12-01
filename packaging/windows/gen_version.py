@@ -4,7 +4,7 @@
 from pathlib import Path
 
 
-VERSION = (3, 8, 6, 0)
+VERSION = (3, 8, 7, 0)
 HERE = Path(__file__).resolve().parent
 
 

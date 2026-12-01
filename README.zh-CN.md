@@ -40,6 +40,10 @@
 
 [所有版本与下载文件](https://github.com/Alos21750/UAV-Downloader/releases)
 
+### [v3.8.7](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.7) — 较长的连续语音不再中断整部视频的字幕生成
+
+修复 #76：字幕识别现在会将过长的连续语音拆成首尾相接的小段，保留原始时间戳。在 v3.8.6 中失败的视频可以直接使用本地文件重新生成字幕，无需重新下载。
+
 ### [v3.8.6](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.6) — 更换片源或画质时安全续传
 
 Browser 和 Watcher 不再把不同片源、画质或时间轴的分段混成一个 MP4。取消时会等写入结束再清理；同一输出只保留一代受管分段，无人值守重试不会不断堆积缓存。从 v3.8.5 或更早版本升级时，旧分段会保留，但首次续传可能需要重新下载。[续传与缓存说明](docs/transfer-cache.md)

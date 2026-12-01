@@ -246,6 +246,30 @@ def test_long_adjacent_speech_windows_split_without_expanding_context():
         for window in windows)
 
 
+@pytest.mark.parametrize(('start', 'end'), [
+    (2428.45, 2457.79), (5304.58, 5345.63), (5629.66, 5692.32),
+])
+def test_issue_76_long_speech_preserves_contiguous_absolute_timeline(start, end):
+    # Include a contained hit and a partly overlapping hit to exercise the
+    # helper's ordered-but-not-necessarily-disjoint output.
+    hits = [subtitles.SpeechIsland(start, end),
+            subtitles.SpeechIsland(start + 1, start + 2),
+            subtitles.SpeechIsland(end - 1, end + 3)]
+    windows = subtitles._build_recognition_windows(
+        subtitles._merge_speech_islands(hits), audio_duration=8141)
+    assert windows[0].start <= start
+    assert windows[-1].end >= end + 3
+    assert all(0 < w.end - w.start <= 28.000001 for w in windows)
+    assert all(a.end == b.start for a, b in zip(windows, windows[1:]))
+
+
+def test_window_expansion_has_a_resource_limit(monkeypatch):
+    monkeypatch.setattr(subtitles, 'MAX_VAD_ISLANDS', 2)
+    with pytest.raises(subtitles.SubtitleError, match='too many segments'):
+        subtitles._build_recognition_windows(
+            [subtitles.SpeechIsland(0, 100)], 100)
+
+
 def test_shipping_whisper_path_does_not_force_greedy_or_disable_fallback():
     source = inspect.getsource(subtitles._run_whisper)
 

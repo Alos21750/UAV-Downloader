@@ -40,6 +40,10 @@
 
 [All releases and downloads](https://github.com/Alos21750/UAV-Downloader/releases)
 
+### [v3.8.7](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.7) — Long speech no longer aborts subtitle generation
+
+Fixes #76: continuous speech longer than a recognition window is split into adjoining windows on the original timeline. If v3.8.6 stopped on an existing video, generate subtitles again from the local file; no new download is needed.
+
 ### [v3.8.6](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.6) — Safe resume when the source or quality changes
 
 Browser and Watcher no longer mix segments from different sources, qualities, or timelines in one MP4. Cancellation waits for writers to finish, and retries keep only one managed set of segments per output. Upgrading from v3.8.5 or earlier leaves old segments untouched, but the first resume may need to download them again. [How the cache works](docs/transfer-cache.md)
