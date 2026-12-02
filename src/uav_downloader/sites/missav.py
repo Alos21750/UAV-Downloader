@@ -395,12 +395,23 @@ class MissAVBrowser:
             path = urlsplit(str(page_url or '')).path
         except ValueError:
             return False
-        if '/search/' in path and soup.select_one(
-            'body.search-no-results, section.no-results, div.no-results'
-        ):
+        def explicit(node):
+            # Client-side templates can contain an empty-state message even
+            # when results have not yet loaded. Do not evaluate expressions.
+            while node is not None:
+                if (node.name == 'template' or node.has_attr('hidden')
+                        or node.has_attr('x-show') or node.has_attr('x-if')
+                        or node.get('aria-hidden') == 'true'):
+                    return False
+                node = node.parent
             return True
+
+        if '/search/' in path:
+            for marker in soup.select('body.search-no-results, section.no-results, div.no-results'):
+                if explicit(marker):
+                    return True
         for empty_div in soup.select('div.text-nord13'):
-            if empty_div.get_text(strip=True) in cls._EMPTY_LISTING_RECORDS:
+            if empty_div.get_text(strip=True) in cls._EMPTY_LISTING_RECORDS and explicit(empty_div):
                 return True
         return False
 

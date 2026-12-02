@@ -257,6 +257,17 @@ def test_listing_links_are_checked_before_urljoin_and_cards_parsed_once(monkeypa
     assert count == [url]
 
 
+@pytest.mark.parametrize('hidden', [
+    '<template><section class="no-results">No results</section></template>',
+    '<div hidden><div class="text-nord13">No records</div></div>',
+    '<div class="no-results" x-show="noResults">No results</div>',
+])
+def test_inactive_empty_markers_do_not_confirm_an_empty_listing(hidden):
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup('<h1>Service unavailable</h1>' + hidden, 'html.parser')
+    assert not MissAVBrowser._is_empty_search(soup, 'https://missav.ai/en/search/example')
+
+
 def test_search_error_page_with_chrome_fails_over_to_working_mirror(monkeypatch):
     error_html = (
         b'<html><header>MissAV</header><nav>Menu</nav>'
