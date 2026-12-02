@@ -40,6 +40,10 @@
 
 [All releases and downloads](https://github.com/Alos21750/UAV-Downloader/releases)
 
+### [v3.8.8](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.8) — Smoother queues and clearer MissAV listing errors
+
+Browser does less work on large queues, and NAS status polling holds the worker lock for less time. Watcher avoids idle progress redraws and preserves your place when reading older logs. MissAV now distinguishes usable cards and confirmed empty listings from error pages or JavaScript-only searches. This does not fix upstream segment refusals.
+
 ### [v3.8.7](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.7) — Long speech no longer aborts subtitle generation
 
 Fixes #76: continuous speech longer than a recognition window is split into adjoining windows on the original timeline. If v3.8.6 stopped on an existing video, generate subtitles again from the local file; no new download is needed.

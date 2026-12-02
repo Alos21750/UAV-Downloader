@@ -353,8 +353,10 @@ class MissAVBrowser:
                 continue
             video_url = ''
             for link in card.select('a[href]'):
-                href = (link.get('href', '') or '').strip()
-                if not href or href.startswith(('#', 'javascript:')):
+                href = link.get('href', '') or ''
+                # urljoin/urlsplit can silently remove embedded tabs or LFs.
+                if (not href or href.startswith(('#', '?'))
+                        or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in href)):
                     continue
                 try:
                     resolved = urljoin(str(base_url or ''), href)
@@ -400,7 +402,11 @@ class MissAVBrowser:
         for empty_div in soup.select('div.text-nord13'):
             if empty_div.get_text(strip=True) in cls._EMPTY_LISTING_RECORDS:
                 return True
-        if '/search/' not in path:
+        return False
+
+    @classmethod
+    def _is_dynamic_search(cls, soup, page_url):
+        if '/search/' not in urlsplit(page_url).path:
             return False
         has_empty_recombee = bool(soup.select_one(
             '[x-init*="recombee.SearchItems"], '
@@ -417,23 +423,32 @@ class MissAVBrowser:
 
     @classmethod
     def fetch_page(cls, url):
+        videos = None
+        dynamic = False
         def _validate(resp):
+            nonlocal videos, dynamic
             if getattr(resp, 'status_code', 0) != 200:
                 return False
             page_url = getattr(resp, 'url', None) or url
             s = BeautifulSoup(resp.content or b'', 'html.parser')
-            return cls._has_listing_cards(s, page_url) or cls._is_empty_search(s, page_url)
+            videos = cls._parse_videos(s, page_url)
+            dynamic = False
+            if videos or cls._is_empty_search(s, page_url):
+                return True
+            # A client-rendered shell is a recognized response, not proof of
+            # zero results. Stop here without asking another host for it.
+            dynamic = cls._is_dynamic_search(s, page_url)
+            return dynamic
 
-        resp, host, reason = fetch_with_mirrors(cls._get_scraper(), url, 'missav', _validate)
+        _, _, reason = fetch_with_mirrors(cls._get_scraper(), url, 'missav', _validate)
         if reason == 'blocked':
             raise MirrorsBlockedError(url)
-        if reason != 'ok':
-            raise RuntimeError(
-                'MissAV returned an unrecognized listing page. '
-                'Check the network/proxy and Cloudflare settings, then retry.')
-        page_url = getattr(resp, 'url', None) or url
-        soup = BeautifulSoup(resp.content or b'', 'html.parser')
-        return cls._parse_videos(soup, page_url)
+        if reason != 'ok' or videos is None:
+            raise RuntimeError('MissAV did not return a recognized video listing.')
+        if dynamic:
+            raise RuntimeError('MissAV returned a JavaScript-only search page; '
+                               'no static results were available.')
+        return videos
 
     @classmethod
     def search(cls, query, lang=''):

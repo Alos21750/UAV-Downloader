@@ -222,16 +222,39 @@ def test_listing_rejects_untrusted_host_without_rewriting():
         b'<html><body><div class="text-center text-xl text-nord13 font-light">No records</div></body></html>',
     ),
 ])
-def test_empty_search_page_returns_empty_list(monkeypatch, url, html):
+def test_empty_or_dynamic_listing_stops_after_one_response(monkeypatch, url, html):
     response = SimpleNamespace(status_code=200, content=html, headers={}, url=url)
+    calls = []
 
     def get(req_url, **_kwargs):
+        calls.append(req_url)
         if 'backup.invalid' in req_url:
             raise AssertionError('confirmed empty listing should not fail over to backup mirror')
         return response
 
     _install_missav_mirror_env(monkeypatch, ['missav.ai', 'backup.invalid'], get)
-    assert MissAVBrowser.fetch_page(url) == []
+    if b'recombee.SearchItems' in html:
+        with pytest.raises(RuntimeError, match='JavaScript'):
+            MissAVBrowser.fetch_page(url)
+    else:
+        assert MissAVBrowser.fetch_page(url) == []
+    assert calls == [url]
+
+
+def test_listing_links_are_checked_before_urljoin_and_cards_parsed_once(monkeypatch):
+    count = []
+    original = MissAVBrowser._parse_videos
+    def observed(cls, soup, url):
+        count.append(url)
+        return original(soup, url)
+    monkeypatch.setattr(MissAVBrowser, '_parse_videos', classmethod(observed))
+    url = 'https://missav.ai/en/search/example'
+    html = (b'<div class="thumbnail"><a href="/en/test-&#9;123">Bad</a></div>'
+            b'<div class="thumbnail"><a href="/en/sample-321">Good</a></div>')
+    _install_missav_mirror_env(monkeypatch, ['missav.ai'], lambda req_url, **kw:
+        SimpleNamespace(status_code=200, url=req_url, headers={}, content=html))
+    assert [v['url'] for v in MissAVBrowser.fetch_page(url)] == ['https://missav.ai/en/sample-321']
+    assert count == [url]
 
 
 def test_search_error_page_with_chrome_fails_over_to_working_mirror(monkeypatch):

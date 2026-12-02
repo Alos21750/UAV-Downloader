@@ -40,6 +40,10 @@
 
 [所有版本与下载文件](https://github.com/Alos21750/UAV-Downloader/releases)
 
+### [v3.8.8](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.8) — 队列刷新更流畅，MissAV 不再把错误页面当作零条结果
+
+Browser 大队列刷新和 NAS 状态查询减少了重复工作。Watcher 空闲时不再反复重绘进度，阅读旧日志也不会被新消息拉回底部。MissAV 现可区分有效影片、明确的空结果、服务错误和仅靠 JavaScript 加载的搜索页。此更新不会解除上游对分片的拒绝。
+
 ### [v3.8.7](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.7) — 较长的连续语音不再中断整部视频的字幕生成
 
 修复 #76：字幕识别现在会将过长的连续语音拆成首尾相接的小段，保留原始时间戳。在 v3.8.6 中失败的视频可以直接使用本地文件重新生成字幕，无需重新下载。
