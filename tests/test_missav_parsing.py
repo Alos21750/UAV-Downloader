@@ -7,6 +7,8 @@ import time
 import types
 from types import SimpleNamespace
 
+import pytest
+
 
 def _stub(name, factory=None):
     try:
@@ -102,7 +104,8 @@ def test_listing_fetch_rejects_404_grid_page(monkeypatch):
     monkeypatch.setattr(
         'uav_downloader.sites.missav.fetch_with_mirrors', fake_fetch)
 
-    assert MissAVBrowser.fetch_page(response.url) == []
+    with pytest.raises(RuntimeError, match='MissAV'):
+        MissAVBrowser.fetch_page(response.url)
 
 
 def test_enrich_missav_title_adds_uncensored_leak_suffix():
@@ -116,4 +119,195 @@ def test_enrich_missav_title_adds_uncensored_leak_suffix():
 def test_enrich_missav_title_avoids_duplicate_suffix():
     assert enrich_missav_title('POW-093-UNCENSORED-LEAK Melcy-chan', 'pow-093-uncensored-leak') == 'POW-093-UNCENSORED-LEAK Melcy-chan'
     assert enrich_missav_title('POW-093 梅爾西醬 [無碼流出]', 'pow-093-uncensored-leak') == 'POW-093-UNCENSORED-LEAK 梅爾西醬 [無碼流出]'
+
+
+def _install_missav_mirror_env(monkeypatch, mirrors, handler):
+    from uav_downloader.core import config
+    from uav_downloader.sites import base
+
+    monkeypatch.setattr(config, 'MIRRORS', {'missav': list(mirrors)})
+    monkeypatch.setattr(config, 'RATE_LIMIT_WAITS', {})
+    monkeypatch.setattr(config, 'get_cf_override', lambda _host: None)
+    monkeypatch.setattr(config, 'proxy_request_kwargs', lambda: {})
+    monkeypatch.setattr(base, '_active_host', {})
+    monkeypatch.setattr(
+        MissAVBrowser,
+        '_get_scraper',
+        classmethod(lambda cls: SimpleNamespace(get=handler)),
+    )
+
+
+def test_listing_fetch_parses_valid_card_and_ignores_non_video_links(monkeypatch):
+    valid_html = (
+        b'<html><body>'
+        b'<div class="thumbnail">'
+        b'<a href="/en/sone-543-uncensored-leak?recommend_id=42">'
+        b'<img alt="SONE-543 Sample" data-src="https://img.example/sone-543.jpg"/></a>'
+        b'<span class="absolute bottom-1 right-1">1:45:00</span>'
+        b'<div class="my-2"><a href="/en/sone-543-uncensored-leak">SONE-543 Sample</a></div>'
+        b'</div>'
+        b'<div class="thumbnail"><a href="https://evil.example/en/sone-999">Ad</a></div>'
+        b'<div class="thumbnail"><a href="http://missav.ai/en/sone-998">Insecure</a></div>'
+        b'<div class="thumbnail"><a href="https://missav.ai/dm539/new">Category</a></div>'
+        b'</body></html>'
+    )
+    _install_missav_mirror_env(
+        monkeypatch,
+        ['missav.ai'],
+        lambda req_url, **_kw: SimpleNamespace(
+            status_code=200, content=valid_html, headers={}, url=req_url
+        ),
+    )
+
+    videos = MissAVBrowser.fetch_page('https://missav.ai/en/search/sone-543')
+    assert videos == [{
+        'url': 'https://missav.ai/en/sone-543-uncensored-leak',
+        'title': 'SONE-543-UNCENSORED-LEAK Sample',
+        'thumbnail': 'https://img.example/sone-543.jpg',
+        'duration': '1:45:00',
+    }]
+
+
+def test_listing_rejects_untrusted_host_without_rewriting():
+    from bs4 import BeautifulSoup
+
+    untrusted_html = (
+        b'<html><body><div class="thumbnail">'
+        b'<a href="/en/sone-543"><img alt="SONE-543" data-src="https://img.example/x.jpg"/></a>'
+        b'</div></body></html>'
+    )
+    soup = BeautifulSoup(untrusted_html, 'html.parser')
+    assert MissAVBrowser._has_listing_cards(soup, 'https://evil.example/en/search/sone-543') is False
+    assert MissAVBrowser._parse_videos(soup, 'https://evil.example/en/search/sone-543') == []
+    assert MissAVBrowser._has_listing_cards(soup, 'http://missav.ai/en/search/sone-543') is False
+    assert MissAVBrowser._has_listing_cards(soup, '') is False
+
+    bad_port_html = (
+        b'<html><body><div class="thumbnail">'
+        b'<a href="https://missav.ai:badport/en/sone-543">Bad port</a>'
+        b'<a href="https://missav.ai:8443/en/sone-543">Custom port</a>'
+        b'</div></body></html>'
+    )
+    assert MissAVBrowser._parse_videos(
+        BeautifulSoup(bad_port_html, 'html.parser'), 'https://missav.ai/en/search/sone-543'
+    ) == []
+
+
+@pytest.mark.parametrize(('url', 'html'), [
+    (
+        'https://missav.ai/en/search/nonexistent',
+        (
+            b'<html><body>'
+            b'<header>MissAV</header>'
+            b'<h1>Search result of nonexistent</h1>'
+            b'<a href="https://missav.ai/en/search/nonexistent?filters=individual">Single actress</a>'
+            b'<div x-init="$nextTick(() => { window.recombeeClient.send('
+            b'new recombee.SearchItems(window.user_uuid, window.searchQuery, perPage)) })">'
+            b'<div class="grid">'
+            b'<div class="thumbnail group" x-show="! recommendItems.length"><a href="#">&nbsp;</a></div>'
+            b'<template x-for="item in recommendItems">'
+            b'<div class="thumbnail group"><a href="#">x</a></div>'
+            b'</template>'
+            b'</div></div>'
+            b'<footer>MissAV</footer>'
+            b'</body></html>'
+        ),
+    ),
+    (
+        'https://missav.ai/en/search/nonexistent',
+        b'<html><body><section class="no-results"><p>No videos found</p></section></body></html>',
+    ),
+    (
+        'https://missav.ai/dm36/en/siro?filters=english-subtitle&page=999',
+        b'<html><body><div class="text-center text-xl text-nord13 font-light">No records</div></body></html>',
+    ),
+])
+def test_empty_search_page_returns_empty_list(monkeypatch, url, html):
+    response = SimpleNamespace(status_code=200, content=html, headers={}, url=url)
+
+    def get(req_url, **_kwargs):
+        if 'backup.invalid' in req_url:
+            raise AssertionError('confirmed empty listing should not fail over to backup mirror')
+        return response
+
+    _install_missav_mirror_env(monkeypatch, ['missav.ai', 'backup.invalid'], get)
+    assert MissAVBrowser.fetch_page(url) == []
+
+
+def test_search_error_page_with_chrome_fails_over_to_working_mirror(monkeypatch):
+    error_html = (
+        b'<html><header>MissAV</header><nav>Menu</nav>'
+        b'<main><h1>502 Bad Gateway</h1><p>Upstream error</p></main>'
+        b'<footer>MissAV</footer></html>'
+    )
+    valid_html = (
+        b'<html><body><div class="thumbnail">'
+        b'<a href="https://missav.ws/en/sone-543">'
+        b'<img alt="SONE-543 Sample" data-src="https://img.example/sone-543.jpg"/></a>'
+        b'<div class="my-2"><a href="https://missav.ws/en/sone-543">SONE-543 Sample</a></div>'
+        b'</div></body></html>'
+    )
+    seen_urls = []
+
+    def get(url, **_kwargs):
+        seen_urls.append(url)
+        if 'missav.ai' in url:
+            return SimpleNamespace(status_code=200, content=error_html, headers={}, url=url)
+        return SimpleNamespace(status_code=200, content=valid_html, headers={}, url=url)
+
+    _install_missav_mirror_env(monkeypatch, ['missav.ai', 'missav.ws'], get)
+    videos = MissAVBrowser.fetch_page('https://missav.ai/en/search/sone-543')
+    assert len(seen_urls) == 2
+    assert videos == [{
+        'url': 'https://missav.ws/en/sone-543',
+        'title': 'SONE-543 Sample',
+        'thumbnail': 'https://img.example/sone-543.jpg',
+        'duration': '',
+    }]
+
+
+def test_search_service_unavailable_grid_fails_instead_of_looking_empty(monkeypatch):
+    from bs4 import BeautifulSoup
+    from uav_downloader.apps.browse import fetch_page_data
+
+    url = 'https://missav.ai/en/search/sone-543'
+    error_grid_html = (
+        b'<main><h1>Service unavailable</h1>'
+        b'<div class="grid"><div>Try later</div></div></main>'
+    )
+    soup = BeautifulSoup(error_grid_html, 'html.parser')
+    assert MissAVBrowser._has_listing_cards(soup, url) is False
+    assert MissAVBrowser._is_empty_search(soup, url) is False
+
+    _install_missav_mirror_env(
+        monkeypatch,
+        ['missav.ai'],
+        lambda req_url, **_kw: SimpleNamespace(
+            status_code=200, content=error_grid_html, headers={}, url=req_url
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match='MissAV'):
+        MissAVBrowser.fetch_page(url)
+
+    result = fetch_page_data(MissAVBrowser, url)
+    assert result['videos'] == []
+    assert 'MissAV' in result['error']
+
+
+def test_listing_challenge_raises_mirrors_blocked_error(monkeypatch):
+    from uav_downloader.sites.base import MirrorsBlockedError
+
+    _install_missav_mirror_env(
+        monkeypatch,
+        ['missav.ai'],
+        lambda req_url, **_kw: SimpleNamespace(
+            status_code=403,
+            content=b'<title>Just a moment...</title>',
+            headers={'cf-mitigated': 'challenge'},
+            url=req_url,
+        ),
+    )
+    with pytest.raises(MirrorsBlockedError):
+        MissAVBrowser.fetch_page('https://missav.ai/en/search/sone-543')
 
