@@ -19,6 +19,7 @@ import threading
 import time
 import re
 import unicodedata
+from collections import deque
 from concurrent.futures import CancelledError
 from itertools import count
 from dataclasses import dataclass
@@ -2183,7 +2184,7 @@ class SmallToolApp(ctk.CTk):
         set_resolution_pref(self._cfg['resolution'])
         from uav_downloader.sites.base import speed_limiter
         speed_limiter.set_limit(config.get_speed_limit_mbps())
-        self._log_queue: list[str] = []
+        self._log_queue: deque[str] = deque()
         self._log_lock = threading.Lock()
         self._is_closing = False
         self._rebuilding = False
@@ -3311,8 +3312,9 @@ class SmallToolApp(ctk.CTk):
     def _refresh_schedule_summary(self):
         if hasattr(self, '_schedule_summary_lbl'):
             try:
-                self._schedule_summary_lbl.configure(
-                    text=self._schedule_summary_text())
+                text = self._schedule_summary_text()
+                if self._schedule_summary_lbl.cget('text') != text:
+                    self._schedule_summary_lbl.configure(text=text)
             except tk.TclError:
                 pass
 
@@ -4577,13 +4579,13 @@ class SmallToolApp(ctk.CTk):
         try:
             running = self._worker.is_running()
             monitoring = self._worker.is_monitoring()
-            self._start_btn.configure(
-                state='disabled' if running else 'normal')
-            self._stop_btn.configure(
-                state='normal' if running else 'disabled')
-            self._check_now_btn.configure(
-                state='normal' if (not running or monitoring)
-                else 'disabled')
+            for btn, enabled in (
+                    (self._start_btn, not running),
+                    (self._stop_btn, running),
+                    (self._check_now_btn, not running or monitoring)):
+                state = 'normal' if enabled else 'disabled'
+                if btn.cget('state') != state:
+                    btn.configure(state=state)
             if not running and self._status_key == 'st_stopping':
                 self._set_status_key('st_stopped', TEXT_DIM)
         except (tk.TclError, RuntimeError):
@@ -4626,24 +4628,31 @@ class SmallToolApp(ctk.CTk):
                 pass
             return
         with self._log_lock:
-            pending = self._log_queue[:]
-            self._log_queue.clear()
+            pending = [self._log_queue.popleft()
+                       for _ in range(min(128, len(self._log_queue)))]
+            backlog = bool(self._log_queue)
         if pending:
+            inserted = False
             try:
+                follow_tail = self._log_box.yview()[1] >= 0.999999
                 self._log_box.configure(state='normal')
-                for line in pending:
-                    self._log_box.insert('end', line + '\n')
-                self._log_box.see('end')
-                self._log_box.configure(state='disabled')
+                self._log_box.insert('end', '\n'.join(pending) + '\n')
+                inserted = True
+                if follow_tail:
+                    self._log_box.see('end')
             except (tk.TclError, AttributeError):
-                if not self._is_closing:
-                    try:
-                        self.after(300, lambda gen=self._build_gen: self._flush_log_queue(gen))
-                    except tk.TclError:
-                        pass
-                return
+                if not inserted:
+                    with self._log_lock:
+                        self._log_queue.extendleft(reversed(pending))
+                backlog = False  # A rebuilding widget gets the ordinary retry interval.
+            finally:
+                try:
+                    self._log_box.configure(state='disabled')
+                except (tk.TclError, AttributeError):
+                    pass
         try:
-            self.after(300, lambda gen=self._build_gen: self._flush_log_queue(gen))
+            self.after(16 if backlog else 300,
+                       lambda gen=self._build_gen: self._flush_log_queue(gen))
         except tk.TclError:
             pass
 
@@ -4683,6 +4692,9 @@ class SmallToolApp(ctk.CTk):
         try:
             self._sync_worker_controls()
             self._refresh_schedule_summary()
+            frame = (gen, prog, None if prog else scan)
+            if frame == getattr(self, '_last_progress_frame', None):
+                return
             if prog:
                 self._set_progress_visible(True)
                 done, total, speed, title = prog
@@ -4731,17 +4743,15 @@ class SmallToolApp(ctk.CTk):
                 self._prog_pct.configure(text='')
                 self._prog_info.configure(text='')
                 self._prog_title.configure(text=T('st_progress_idle'), text_color=TEXT_SEC)
+            self._last_progress_frame = frame
         except (tk.TclError, AttributeError, RuntimeError):
+            self._last_progress_frame = None
+        finally:
             if not self._is_closing:
                 try:
                     self.after(500, lambda gen=self._build_gen: self._refresh_progress(gen))
                 except (tk.TclError, RuntimeError):
                     pass
-            return
-        try:
-            self.after(500, lambda gen=self._build_gen: self._refresh_progress(gen))
-        except (tk.TclError, RuntimeError):
-            pass
 
     def _on_close(self):
         from uav_downloader.ui.bandwidth import commit_bandwidth_controls

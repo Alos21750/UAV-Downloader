@@ -75,7 +75,46 @@ def _submit_controls():
         root.destroy()
 
 
-_SCENARIOS = {"browse_geometry": _browse_geometry, "submit_controls": _submit_controls}
+def _watcher_log_scroll():
+    from collections import deque
+    from threading import Lock
+    from types import SimpleNamespace
+    from uav_downloader.apps.watch import SmallToolApp
+
+    root = ctk.CTk()
+    root.withdraw()
+    try:
+        root.overrideredirect(True)
+        root.attributes("-alpha", 0)
+        root.geometry("560x240+4000+3000")
+        box = ctk.CTkTextbox(root)
+        box.pack(fill="both", expand=True)
+        root.deiconify()
+        root.update_idletasks()
+        box.insert("end", "".join(f"{i}\n" for i in range(300)))
+        box.yview_moveto(0.25)
+        root.update_idletasks()
+        app = SimpleNamespace(_log_box=box, _log_lock=Lock(), _build_gen=1,
+                              _log_queue=deque(["reading history"]),
+                              _is_closing=False, _rebuilding=False, after=Mock())
+        top = box.index("@0,0")
+        SmallToolApp._flush_log_queue(app, 1)
+        root.update_idletasks()
+        assert box.index("@0,0") == top
+        box.see("end")
+        root.update_idletasks()
+        app._log_queue.extend(["latest"] * 50)
+        SmallToolApp._flush_log_queue(app, 1)
+        root.update_idletasks()
+        assert box.yview()[1] == 1.0
+        assert box.get("1.0", "end").count("latest\n") == 50
+        assert box.cget("state") == "disabled"
+    finally:
+        root.destroy()
+
+
+_SCENARIOS = {"browse_geometry": _browse_geometry, "submit_controls": _submit_controls,
+              "watcher_log_scroll": _watcher_log_scroll}
 
 
 @pytest.mark.parametrize("scenario", _SCENARIOS)
