@@ -444,6 +444,26 @@ class SiteSupJav(M3U8Crawler):
         self._m3u8url = self._hls_sources[0][1] if self._hls_sources else None
         self._extra_headers = self._hls_sources[0][2] if self._hls_sources else {'Referer': 'https://supjav.com/'}
 
+    def _snapshot_playlist_state(self):
+        snapshot = super()._snapshot_playlist_state()
+        snapshot['_hls_sources'] = list(getattr(self, '_hls_sources', None) or [])
+        snapshot['_direct_url'] = getattr(self, '_direct_url', None)
+        snapshot['_direct_referer'] = getattr(self, '_direct_referer', None)
+        return snapshot
+
+    def _refresh_source_info(self):
+        if not getattr(self, '_url', None):
+            return
+        active_name = getattr(self, '_hls_source_name', None)
+        self.get_url_infos()
+        if active_name:
+            for name, media_url, source_headers in getattr(self, '_hls_sources', ()):
+                if name == active_name:
+                    self._m3u8url = media_url
+                    self._extra_headers = source_headers
+                    return
+            raise RuntimeError(f'SupJav source {active_name} unavailable on refresh')
+
     def is_url_vaildate(self):
         # The base gate is `True if self._m3u8url` — but a Streamtape source resolves to
         # a direct MP4 (_direct_url) with no m3u8. Without this override the caller would
