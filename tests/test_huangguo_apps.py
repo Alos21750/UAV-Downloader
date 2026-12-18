@@ -116,6 +116,17 @@ def test_old_long_series_does_not_hide_new_series(huangguo_scan, monkeypatch, da
     assert [video['episode'] for video, _dest in downloaded] == [1, 3]
 
 
+def test_watcher_stops_at_disabled_next_after_processing_page(huangguo_scan, monkeypatch):
+    worker, cfg, browser, logs, downloaded = huangguo_scan
+    class LastPage(list):
+        has_next = False
+
+    pages = iter([LastPage(_episodes('2026-10-10'))])
+    monkeypatch.setattr(browser, 'fetch_page', lambda *_args, **_kw: next(pages))
+    assert worker._scan_and_download(cfg) is True
+    assert len(downloaded) == 2
+
+
 def test_missing_latest_template_is_a_failed_scan(huangguo_scan, monkeypatch):
     from bs4 import BeautifulSoup
     from uav_downloader.sites import huangguo

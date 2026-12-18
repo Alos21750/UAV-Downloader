@@ -148,6 +148,24 @@ def test_broken_channel_is_not_reported_as_a_successful_empty_scan(content):
         hg._parse_videos(soup, 'https://huangguoai.com/ai-duanju/')
 
 
+@pytest.mark.parametrize('disabled', [False, True])
+def test_only_latest_disabled_next_arrow_ends_pagination(disabled, monkeypatch):
+    url = 'https://huangguoai.com/ai-manju/4/'
+    last = '<button class="hg-pager__arrow" disabled></button>'
+    link = '<a class="hg-pager__arrow" rel="next" href="/ai-manju/5/"></a>'
+    page = BeautifulSoup(
+        '<main><section class="hg-list-page"><div class="hg-card-grid" data-channel-panel="latest">'
+        '<div class="hg-drama-card"><a class="hg-drama-card__cover-link" href="/video/42/">'
+        '</a></div></div><div class="hg-channel-pager" data-channel-panel="hot">' + last +
+        '</div><div class="hg-channel-pager" data-channel-panel="latest">'
+        '<a class="hg-pager__arrow" rel="prev" href="/ai-manju/3/"></a>' +
+        (last if disabled else link) + '</div></section></main>', 'html.parser')
+    monkeypatch.setattr(hg, '_page_soup', lambda request: page if request == url else detail())
+    rows = HuangguoBrowser.fetch_page(url)
+    assert len(rows) == 2
+    assert getattr(rows, 'has_next', True) == (not disabled)
+
+
 def test_listing_ignores_search_suggestions_and_nonactive_recommendations(monkeypatch):
     def card(id):
         return f'<div class="hg-drama-card"><a class="hg-drama-card__cover-link" href="/video/{id}/"></a><h3 class="hg-drama-card__title"><a>Sample</a></h3><span data-ep-at="1793629019"></span></div>'

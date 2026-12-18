@@ -1437,6 +1437,7 @@ class SmallToolWorker:
                 self._log(f'  Page {page}: {page_url}')
                 try:
                     videos = self._fetch_page_for_site(site_name, page_url)
+                    has_next = getattr(videos, 'has_next', True)
                     if site_name == 'Huangguo' and collection_mode:
                         # Group the full public episode set BEFORE per-episode
                         # history/date filtering. Old EP1 history is not a
@@ -1663,6 +1664,9 @@ class SmallToolWorker:
                 self._set_scan_state(
                     site_name, cat_name, page, len(all_new_videos))
 
+                if not has_next:
+                    self._log(f'  Page {page}: last page reached.')
+                    break
                 if (not first_run and page_all_seen and not reached_baseline and not role_slugs
                         and not legacy_source_urls
                         and not (site_name == 'Huangguo' and collection_mode)):

@@ -3562,7 +3562,7 @@ class ModernApp(ctk.CTk):
         self._browse_empty_message = (
             f'{T("fetch_error")} · {error[:160]}' if error
             else '')
-        self._has_next = bool(videos)
+        self._has_next = bool(videos) and getattr(videos, 'has_next', True)
         if videos:
             self._last_loaded_page = page_snapshot
             self._page = page_snapshot
@@ -3955,6 +3955,8 @@ class ModernApp(ctk.CTk):
                     gen=build_gen)
                 if len(selected) == before:
                     reason = T('selection_scan_repeated')
+                    break
+                if not getattr(videos, 'has_next', True):
                     break
                 page += 1
                 # Small, cancelable listing pacing; no arbitrary page ceiling.
@@ -4846,6 +4848,8 @@ class ModernApp(ctk.CTk):
 
             self._ui(lambda n=len(seen): self._status_lbl.configure(
                 text=T('crawling_url') + f' ({n})'), gen=gen)
+            if not getattr(videos, 'has_next', True):
+                break
             page += 1
             for _ in range(3):
                 if _cancelled():

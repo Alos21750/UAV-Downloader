@@ -619,6 +619,19 @@ class SiteHuangguo(M3U8Crawler):
         return playlist
 
 
+class _EpisodePage(list):
+    """Preserve the list API without leaking pagination into saved episodes."""
+
+    def __init__(self, soup):
+        super().__init__()
+        arrows = soup.select('main .hg-list-page .hg-channel-pager'
+                             '[data-channel-panel="latest"] .hg-pager__arrow')
+        # First pages may have a disabled previous arrow. Only a disabled
+        # second arrow is a positive end signal. Never silently absorb a 404.
+        self.has_next = not (len(arrows) == 2 and arrows[-1].name == 'button'
+                             and arrows[-1].has_attr('disabled'))
+
+
 class HuangguoBrowser:
     _url_root = HUANGGUO_ROOT
     CATEGORIES = (
@@ -692,8 +705,10 @@ class HuangguoBrowser:
 
     @classmethod
     def _fetch_page(cls, url):
-        cards = _parse_videos(_page_soup(url), url)
-        items, seen = [], set()
+        soup = _page_soup(url)
+        cards = _parse_videos(soup, url)
+        items, seen = _EpisodePage(soup), set()
+        del soup
         for card in cards:
             _check_control()
             for item in cls.fetch_episodes(card['url'], revision=card.get('_series_revision') or None):
