@@ -40,6 +40,10 @@
 
 [All releases and downloads](https://github.com/Alos21750/UAV-Downloader/releases)
 
+### [v4.0.0](https://github.com/Alos21750/UAV-Downloader/releases/tag/v4.0.0) — Latest Huangguo listings, queue search and merge recovery
+
+Both Huangguo categories now read the latest series from the first page. Watcher counts skipped series, not episodes. Browser searches the entire queue by site, title or URL within a status filter (Esc clears); NAS searches URLs, states and resolutions. During merge, missing, too-short or invalid-header HLS files trigger one repair pass for affected segments only. Incomplete jobs keep resumable data. This does not resolve upstream HTTP 403 refusals.
+
 ### [v3.8.8](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.8) — Smoother queues and clearer MissAV listing errors
 
 Browser does less work on large queues, and NAS status polling holds the worker lock for less time. Watcher avoids idle progress redraws and preserves your place when reading older logs. MissAV now distinguishes usable cards and confirmed empty listings from error pages or JavaScript-only searches. This does not fix upstream segment refusals.

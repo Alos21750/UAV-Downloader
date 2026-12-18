@@ -1415,6 +1415,7 @@ class SmallToolWorker:
                 max_pages = min(10, max_pages) if max_pages is not None else 10
             reached_baseline = False
             consecutive_skips = 0
+            skipped_series = set()
             listing_fingerprints = set()
             # A successful first page must not hide legacy false-skips on
             # later pages. Only the affected site needs this recovery scan;
@@ -1490,6 +1491,7 @@ class SmallToolWorker:
 
                 self._log(f'  Page {page}: {len(videos)} video(s)')
                 page_all_seen = True
+                series_dates = {}
 
                 for v in videos:
                     if self._stop.is_set():
@@ -1614,42 +1616,50 @@ class SmallToolWorker:
                             video_dt, rel_text = self._fetch_hanime1_video_date(
                                 vurl)
                             time.sleep(PER_VIDEO_FETCH_DELAY_SEC)
-                        if site_name == 'Huangguo' and video_dt is None:
-                            try:
-                                video_dt, rel_text = self._fetch_huangguo_video_date(vurl)
-                            except CancelledError:
-                                return False
-                            if rel_text.startswith('ERR:'):
-                                scan_failed = True
-                            if self._stop.wait(PER_VIDEO_FETCH_DELAY_SEC):
-                                return False
-                        if video_dt is None:
-                            self._log(f'    [SKIP] no confirmed date ({rel_text!r}): {vurl}')
-                            consecutive_skips += 1
-                            if consecutive_skips >= 10:
-                                self._log('  10 consecutive skips — moving to next category.')
-                                reached_baseline = True
-                                break
-                            continue
-                        if video_dt < baseline_dt:
-                            v['_release_date'] = video_dt.date().isoformat()
-                            slug = vurl.rstrip('/').split('/')[-1]
-                            self._log(f'    [SKIP] {slug} — {rel_text} (before {baseline_str})')
-                            if not v.get('_huangguo_collection'):
-                                self._mark_seen(
-                                    vurl, v.get('title', ''), skipped=True,
-                                    reason='before-baseline', video=v)
-                            consecutive_skips += 1
+                        if site_name == 'Huangguo':
+                            # Listings expand one series into many episodes. Its
+                            # update date and skip budget belong to the series.
+                            series = v.get('series_id') or vurl
+                            if video_dt is None:
+                                if series not in series_dates:
+                                    try:
+                                        series_dates[series] = self._fetch_huangguo_video_date(vurl)
+                                    except CancelledError:
+                                        return False
+                                    if self._stop.wait(PER_VIDEO_FETCH_DELAY_SEC):
+                                        return False
+                                video_dt, rel_text = series_dates[series]
+                                if rel_text.startswith('ERR:'):
+                                    scan_failed = True
+                        if video_dt is None or video_dt < baseline_dt:
+                            if video_dt is None:
+                                self._log(f'    [SKIP] no confirmed date ({rel_text!r}): {vurl}')
+                            else:
+                                v['_release_date'] = video_dt.date().isoformat()
+                                slug = vurl.rstrip('/').split('/')[-1]
+                                self._log(f'    [SKIP] {slug} — {rel_text} (before {baseline_str})')
+                                if not v.get('_huangguo_collection'):
+                                    self._mark_seen(
+                                        vurl, v.get('title', ''), skipped=True,
+                                        reason='before-baseline', video=v)
+                            if site_name == 'Huangguo':
+                                skipped_series.add(series)
+                            else:
+                                consecutive_skips += 1
                             if consecutive_skips >= 10:
                                 self._log('  10 consecutive skips — moving to next category.')
                                 reached_baseline = True
                                 break
                             continue
                         consecutive_skips = 0
+                        skipped_series.clear()
                         self._log(f'    [KEEP] {vurl.rstrip("/").split("/")[-1]} — {rel_text}')
 
                     all_new_videos.append(v)
 
+                if len(skipped_series) >= 10:
+                    self._log('  10 consecutive series skipped — moving to next category.')
+                    reached_baseline = True
                 self._set_scan_state(
                     site_name, cat_name, page, len(all_new_videos))
 

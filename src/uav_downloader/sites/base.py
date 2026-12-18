@@ -325,13 +325,21 @@ def _is_valid_ts_segment(data):
     return bool(data and len(data) >= 188 and data[:1] == b'\x47')
 
 
+class _SegmentLost(Exception):
+    """A cache entry vanished or failed validation while merging."""
+
+
+def _segment_size(path):
+    info = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        raise OSError(errno.EINVAL, 'Cached segment is not a regular file')
+    return info.st_size
+
+
 def _reusable_ts(path):
     """Reject obviously incomplete cached parts, without re-reading whole videos."""
     try:
-        info = os.stat(path, follow_symlinks=False)
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(errno.EINVAL, 'Cached segment is not a regular file')
-        if info.st_size < 188:
+        if _segment_size(path) < 188:
             return False
         with open(path, 'rb', buffering=0) as part:
             return _is_valid_ts_segment(part.read(188))
@@ -339,6 +347,40 @@ def _reusable_ts(path):
         return False
     except OSError as exc:
         raise StorageWriteError(path, exc, operation='inspect cached segment') from exc
+
+
+def _check_segment_directory(folder):
+    try:
+        if not hls_cache.plain_dir(folder):
+            raise OSError(errno.EINVAL, 'Invalid segment directory')
+    except OSError as exc:
+        raise StorageWriteError(folder, exc) from exc
+
+
+def _copy_cached_segment(path, out):
+    # Validate inline, without opening every file twice on the normal path.
+    try:
+        size = _segment_size(path)
+        source = storage_open(path, 'rb')
+    except StorageWriteError as exc:
+        if isinstance(exc.cause, FileNotFoundError):
+            raise _SegmentLost from exc
+        raise
+    except FileNotFoundError as exc:
+        raise _SegmentLost from exc
+    except OSError as exc:
+        raise StorageWriteError(path, exc, operation='inspect cached segment') from exc
+    with source as part:
+        block = part.read(1024 * 1024)
+        if not _is_valid_ts_segment(block):
+            raise _SegmentLost
+        while block:
+            out.write(block)
+            size -= len(block)
+            block = part.read(1024 * 1024)
+        if size:
+            raise StorageWriteError(path, OSError(errno.EIO, 'Segment size changed during copy'))
+
 
 _FFMPEG_PATH = None
 _FFMPEG_RESOLVED = False
@@ -965,10 +1007,8 @@ class M3U8Crawler:
         start_time = time.time()
         saveName = self._get_video_savename()
         part = saveName + '.part'
-        for p in (saveName, part):
-            if os.path.exists(p):
-                try: os.remove(p)
-                except OSError: pass
+        # Keep any previous output intact until atomic publication succeeds.
+        _check_segment_directory(self._temp_folder)
         n = len(self._tsList)
         print(f'開始合成影片...共有 {n} 個片段', flush=True)
 
@@ -991,12 +1031,7 @@ class M3U8Crawler:
                     if self._cancel_job:
                         return 0
                     seg = self._seg_savename(idx)
-                    if not os.path.exists(seg):
-                        if not self._cancel_job:
-                            print(f"\n片段 {idx} 遺失, 合成失敗!!!", flush=True)
-                        return 0
-                    with storage_open(seg, 'rb') as f:
-                        shutil.copyfileobj(f, out, 1024 * 1024)
+                    _copy_cached_segment(seg, out)
                     remaining -= 1
                     print(f'\r合成影片中, 剩餘 {remaining} 個片段', end="")
             print()
@@ -1033,7 +1068,7 @@ class M3U8Crawler:
         if self._temp_folder != self._dest_folder:
             try: os.rmdir(self._temp_folder)
             except OSError: pass
-        return spent_time
+        return True
 
     def _remux_to_mp4(self, merged_ts, out_mp4, workdir):
         ffmpeg = locate_ffmpeg()
@@ -1323,13 +1358,18 @@ class M3U8Crawler:
             else:
                 print(f'\n爬取結束，{final_pending} 個片段失敗', flush=True)
 
-    def _prepareCrawl(self):
+    def _scan_segments(self):
         self._pending_set = set()
         for i, url in enumerate(self._tsList):
+            if self._cancel_job:
+                break
             saveName = self._seg_savename(i)
             if not _reusable_ts(saveName):
                 self._pending_set.add((i, url))
-        if self._pending_set:
+
+    def _prepareCrawl(self):
+        self._scan_segments()
+        if self._pending_set and not self._cancel_job:
             self._startCrawl()
 
     def download_image(self):
@@ -1400,12 +1440,31 @@ class M3U8Crawler:
     def _transfer_segments(self):
         if not self._cancel_job:
             self._prepareCrawl()
-        if not self._cancel_job and not self._pending_set:
+        for attempt in range(2):
+            if self._cancel_job or self._pending_set:
+                break
             self._progress_unit = 'postprocess'
-            merged = self._mergeMp4Chunks()
+            try:
+                merged = self._mergeMp4Chunks()
+            except _SegmentLost:
+                if self._cancel_job:
+                    break
+                # Only repair locally lost entries from this exact playlist.
+                # A missing volume must stop all writes, not trigger a refetch.
+                _check_segment_directory(self._temp_folder)
+                self._scan_segments()
+                if self._cancel_job:
+                    break
+                if attempt:
+                    raise DownloadIncompleteError(
+                        len(self._pending_set), detail='segment cache changed again during merge')
+                if self._pending_set:
+                    self._startCrawl()
+                continue
             if not merged and not self._cancel_job:
                 raise Exception("merge/publish failed")
-        elif not self._cancel_job:
+            break
+        if not self._cancel_job and self._pending_set:
             pending = len(self._pending_set)
             reasons = sorted(getattr(self, '_round_failures', {}).items(),
                              key=lambda item: (-item[1][0], item[0]))

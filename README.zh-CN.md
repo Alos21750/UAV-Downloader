@@ -40,6 +40,10 @@
 
 [所有版本与下载文件](https://github.com/Alos21750/UAV-Downloader/releases)
 
+### [v4.0.0](https://github.com/Alos21750/UAV-Downloader/releases/tag/v4.0.0) — 黄果最新作品、队列搜索和合并修复
+
+修复黄果 AI 短剧和 AI 漫剧首页误报 0 条的问题。Watcher 按作品计算跳过次数，多集旧剧不会提前结束扫描。Browser 可按站名、片名、网址和状态搜索整个队列，按 Esc 清除；NAS 支持搜索网址、状态及分辨率。合并时若本地 HLS 分片丢失、太短或文件头异常，仅尝试补齐受影响的分片一轮。仍不完整时保留可续传数据。这不会解除来源站的 HTTP 403 限制。
+
 ### [v3.8.8](https://github.com/Alos21750/UAV-Downloader/releases/tag/v3.8.8) — 队列刷新更流畅，MissAV 不再把错误页面当作零条结果
 
 Browser 大队列刷新和 NAS 状态查询减少了重复工作。Watcher 空闲时不再反复重绘进度，阅读旧日志也不会被新消息拉回底部。MissAV 现可区分有效影片、明确的空结果、服务错误和仅靠 JavaScript 加载的搜索页。此更新不会解除上游对分片的拒绝。

@@ -113,6 +113,41 @@ def test_inline_player_javascript_is_never_evaluated():
         hg._initial_data(soup, 'https://huangguoai.com/video/42/')
 
 
+@pytest.mark.parametrize('channel', ['ai-duanju', 'ai-manju'])
+def test_channel_home_uses_deferred_latest_not_hot_or_random(channel, monkeypatch):
+    def card(n):
+        return (f'<div class="hg-drama-card"><a class="hg-drama-card__cover-link" '
+                f'href="/video/{n}/"></a><h3 class="hg-drama-card__title">'
+                f'<a>Series {n}</a></h3></div>')
+    url = f'https://huangguoai.com/{channel}/'
+    assert HuangguoBrowser.is_listing_url(url)
+    soup = BeautifulSoup(
+        '<main><section class="hg-list-page" data-active-tab="hot">'
+        '<div class="hg-card-grid" data-channel-panel="latest" data-panel-total="136" hidden></div>'
+        '<div class="hg-card-grid is-active" data-channel-panel="hot">' + card(99) + '</div>'
+        '<template data-panel-cards="random">' + card(88) + '</template>'
+        '<template data-panel-cards="latest">' + card(42) + card(42) + '</template>'
+        '</section></main>', 'html.parser')
+    rows = hg._parse_videos(soup, url)
+    assert [r['title'] for r in rows] == ['Series 42']
+    monkeypatch.setattr(hg, '_page_soup', lambda request: soup if request == url else detail())
+    items = HuangguoBrowser.fetch_page(url)
+    assert [r['episode'] for r in items] == [1, 3]
+    assert all(r['_source_listing_url'] == url for r in items)
+
+
+@pytest.mark.parametrize('content', [
+    '<div class="hg-card-grid" data-channel-panel="latest" data-panel-total="12"></div>',
+    '<template data-panel-cards="latest"><div class="hg-drama-card"></div></template>',
+    '<div class="hg-card-grid" data-channel-panel="hot"><div class="hg-drama-card"></div></div>',
+])
+def test_broken_channel_is_not_reported_as_a_successful_empty_scan(content):
+    soup = BeautifulSoup('<main><section class="hg-list-page">' + content +
+                         '</section></main>', 'html.parser')
+    with pytest.raises(ValueError, match='latest'):
+        hg._parse_videos(soup, 'https://huangguoai.com/ai-duanju/')
+
+
 def test_listing_ignores_search_suggestions_and_nonactive_recommendations(monkeypatch):
     def card(id):
         return f'<div class="hg-drama-card"><a class="hg-drama-card__cover-link" href="/video/{id}/"></a><h3 class="hg-drama-card__title"><a>Sample</a></h3><span data-ep-at="1793629019"></span></div>'

@@ -18,6 +18,8 @@ HTML = '''<!doctype html>
 <p class="hint" data-zh="下載至管理者掛載的 downloads 資料夾。同時只下載一部影片；不含 Watcher、搜尋或 AI 字幕。" data-en="Files go to the administrator’s mounted downloads folder. One active video; no Watcher, search or AI subtitles.">下載至管理者掛載的 downloads 資料夾。同時只下載一部影片；不含 Watcher、搜尋或 AI 字幕。</p></section>
 <section><div class="section-head"><h2 data-zh="下載佇列" data-en="Download queue">下載佇列</h2><button id="clear" data-zh="清除已結束紀錄" data-en="Clear finished">清除已結束紀錄</button></div>
 <div id="halted" hidden><p data-zh="儲存裝置錯誤：佇列已停止。確認磁碟健康與空間後再繼續。" data-en="Storage error: queue halted. Check disk health and free space before continuing.">儲存裝置錯誤：佇列已停止。確認磁碟健康與空間後再繼續。</p><button id="resume" data-zh="已檢查磁碟，繼續佇列" data-en="Disk checked — resume queue">已檢查磁碟，繼續佇列</button></div>
+<label><span data-zh="搜尋佇列：網址、狀態或解析度" data-en="Search queue by URL, status or resolution">搜尋佇列：網址、狀態或解析度</span><input id="queueSearch" type="search" autocomplete="off"></label>
+<p id="noMatches" class="hint" role="status" data-zh="沒有符合的項目。" data-en="No matching jobs." hidden>沒有符合的項目。</p>
 <div id="jobs"></div></section></div><p id="notice" role="status" aria-live="polite"></p>
 <footer>Private LAN / VPN only · Token required · UAV Downloader by ALOS</footer></main></body></html>'''
 
@@ -55,7 +57,18 @@ const $ = id => document.getElementById(id);
 const say = (zh,en) => language === "zh" ? zh : en;
 const labels = {pending:["等待中","Pending"],running:["下載中","Running"],cancelling:["正在取消","Cancelling"],completed:["完成","Completed"],failed:["失敗","Failed"],cancelled:["已取消","Cancelled"],interrupted:["中斷，請重試","Interrupted — retry"]};
 function notice(message) { $("notice").textContent = message; }
-function disconnect() { session++; readSeq++; lastView=null; busy=false; token=""; $("token").value=""; clearTimeout(timer); $("connect").disabled=false; $("workspace").hidden=true; $("auth").hidden=false; $("jobs").replaceChildren(); }
+function disconnect() { session++; readSeq++; lastView=null; busy=false; token=""; $("token").value=""; clearTimeout(timer); $("connect").disabled=false; $("workspace").hidden=true; $("auth").hidden=false; $("jobs").replaceChildren(); $("queueSearch").value=""; $("noMatches").hidden=true; }
+function filterQueue() {
+  const terms=$("queueSearch").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const cards=$("jobs").querySelectorAll(".job");
+  let matches=0;
+  for(const card of cards) {
+    card.hidden=!terms.every(term=>card.dataset.search.includes(term));
+    if(!card.hidden)matches++;
+  }
+  $("noMatches").hidden=!cards.length || matches>0;
+}
+$("queueSearch").oninput=filterQueue;
 async function api(path, body) {
   const requestSession=session;
   const response = await fetch(path, {method:body === undefined ? "GET" : "POST", cache:"no-store", credentials:"omit", headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"}, body:body === undefined ? undefined : JSON.stringify(body)});
@@ -81,6 +94,7 @@ function render(data) {
     const card=node("article",undefined,"job"), head=node("div",undefined,"job-head");
     card.dataset.jobId=job.id;
     const title=node("p",job.url,"job-url"), label=labels[job.status]||[job.status,job.status];
+    card.dataset.search=[job.url,job.resolution,...label].join(" ").toLowerCase();
     head.append(title,node("span",label[language==="zh"?0:1],"status "+job.status));card.append(head);
     const progress=node("progress");progress.setAttribute("aria-label",say("下載進度","Download progress"));progress.max=job.total||1;if(job.total)progress.value=Math.min(job.done,job.total);else if(job.status!=="running")progress.value=job.status==="completed"?1:0;card.append(progress);
     const count=job.total ? Math.floor(job.done)+" / "+Math.floor(job.total)+" "+job.unit : say("等待來源或進度","Waiting for source/progress");
@@ -94,6 +108,7 @@ function render(data) {
     details.append(summary,node("pre",job.logs.join("\n")));card.append(details);fragment.append(card);
   }
   container.replaceChildren(fragment);
+  filterQueue();
   lastView=view;
   if(focusedJob) {
     const card=Array.from(container.querySelectorAll(".job")).find(item=>item.dataset.jobId===focusedJob);

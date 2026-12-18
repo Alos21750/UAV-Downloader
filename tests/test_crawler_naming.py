@@ -86,7 +86,8 @@ def test_remux_workspace_uses_the_download_destination_volume(
     destination = tmp_path / 'downloads'
     segments = destination / 'segments'
     segments.mkdir(parents=True)
-    (segments / '000000.mp4').write_bytes(b'segment')
+    packet = b'\x47' + bytes(187)
+    (segments / '000000.mp4').write_bytes(packet)
 
     crawler = object.__new__(M3U8Crawler)
     crawler._dest_folder = str(destination)
@@ -116,4 +117,4 @@ def test_remux_workspace_uses_the_download_destination_volume(
     crawler._mergeMp4Chunks()
 
     assert Path(created['dir']).resolve() == destination.resolve()
-    assert (destination / 'example.mp4').read_bytes() == b'segment'
+    assert (destination / 'example.mp4').read_bytes() == packet

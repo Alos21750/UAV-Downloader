@@ -67,6 +67,17 @@ def test_load_url_file_csv_honours_limit(tmp_path):
     ]
 
 
+def test_search_all_saved_rows_before_windowing_and_combine_with_state():
+    items = [browse.DownloadItem(f'https://jable.tv/videos/old-{i}/', 'Archive', '已下載')
+             for i in range(browse.MAX_VISIBLE_ROWS + 1)]
+    row = browse.DownloadItem('https://huangguoai.com/video/42/ep-7/', '短劇 New', '未完成')
+    items.append(row)
+    assert filter_items(items, 'failed', '  huangGUO 短劇 new EP-7 ') == [row]
+    assert filter_items(items, 'done', '短劇') == []
+    assert filter_items(items, 'all', ' EP-7 ') == [row]
+    assert filter_items(items, 'all', '  ') == items
+
+
 def test_filters_cover_active_queue_failure_history_and_paused():
     items = [SimpleNamespace(state=state) for state in (
         '下載中', '等待中', '未完成', '已下載', '已暫停')]

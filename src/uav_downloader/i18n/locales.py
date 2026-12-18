@@ -20,7 +20,7 @@ STRINGS = {
         # Header
         'app_brand_1': 'UAV Browser',
         'app_brand_2': '互動式多站下載器',
-        'version_label': 'v3.8.8',
+        'version_label': 'v4.0.0',
         'by_author': '',
         'status_ready': '就緒',
         'site_label': '網站',
@@ -414,7 +414,7 @@ STRINGS = {
         # Header
         'app_brand_1': 'UAV Browser',
         'app_brand_2': 'Interactive Multi-Site Downloader',
-        'version_label': 'v3.8.8',
+        'version_label': 'v4.0.0',
         'by_author': '',
         'status_ready': 'Ready',
         'site_label': 'Site',
@@ -809,7 +809,7 @@ STRINGS = {
         # Header
         'app_brand_1': 'UAV Browser',
         'app_brand_2': '交互式多站下载器',
-        'version_label': 'v3.8.8',
+        'version_label': 'v4.0.0',
         'by_author': '',
         'status_ready': '就绪',
         'site_label': '网站',
@@ -1203,7 +1203,7 @@ STRINGS = {
         # Header
         'app_brand_1': 'UAV Browser',
         'app_brand_2': '対話型マルチサイトダウンローダー',
-        'version_label': 'v3.8.8',
+        'version_label': 'v4.0.0',
         'by_author': '',
         'status_ready': '準備完了',
         'site_label': 'サイト',
@@ -1868,6 +1868,12 @@ for _language, _bandwidth in {
         'speed_limit_desc', 'settings_scope', 'settings_download', 'settings_subtitles'), _bandwidth))
 
 # Common queue controls should stay in the selected UI language.
+for _language, _label in {
+    'zh': '搜尋佇列', 'zh-Hans': '搜索队列', 'en': 'Search queue',
+    'ja': 'キュー検索', 'th': 'ค้นหาคิว',
+}.items():
+    STRINGS[_language]['queue_search'] = _label
+
 _QUEUE_UI_KEYS = (
     'select_page_btn', 'select_all_results_btn', 'clear_selection_btn',
     'queue_filter_all', 'queue_filter_active', 'queue_filter_queued',

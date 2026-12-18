@@ -60,6 +60,22 @@ if(input.scenario==='session-races'){
   return;
 }
 switch(input.scenario){
+  case 'queue-search': {
+    const search=document.getElementById('queueSearch');
+    search.value='  TEST-two 720 ';search.oninput();
+    assert.equal(first.hidden,true);
+    assert.equal(second.hidden,false);
+    assert.equal(first.querySelector('details').open,true);
+    context.render({jobs:[jobs[1],jobs[0]],halted:false});
+    assert.equal(cards()[1].hidden,true);
+    search.value='missing';search.oninput();
+    assert.equal(document.getElementById('noMatches').hidden,false);
+    search.value='';search.oninput();
+    assert.equal(cards()[1].hidden,false);
+    assert.equal(cards()[1].querySelector('details').open,true);
+    search.value='private';context.disconnect();
+    assert.equal(search.value,'');
+    break;}
   case 'unchanged-snapshot':
     context.render(JSON.parse(JSON.stringify(snapshot)));
     assert.equal(cards()[0],first,'Identical poll rebuilt the job DOM');

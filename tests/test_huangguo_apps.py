@@ -101,6 +101,35 @@ def _episodes(date):
             for ep in (1, 3)]
 
 
+@pytest.mark.parametrize('date', ['2026-01-01', ''])
+def test_old_long_series_does_not_hide_new_series(huangguo_scan, monkeypatch, date):
+    worker, cfg, browser, logs, downloaded = huangguo_scan
+    old = [dict(url=f'https://huangguoai.com/video/77/ep-{ep}/', episode=ep,
+                title=f'Archive - EP {ep}', series_id='77', date=date)
+           for ep in range(2, 17)]
+    pages = iter([old, _episodes('2026-10-10'), []])
+    monkeypatch.setattr(browser, 'fetch_page', lambda *_args, **_kw: next(pages))
+    checked = []
+    monkeypatch.setattr(browser, 'fetch_video_date', lambda url, **_kw: checked.append(url) or '')
+    assert worker._scan_and_download(cfg) is True
+    assert len(checked) == (0 if date else 1)
+    assert [video['episode'] for video, _dest in downloaded] == [1, 3]
+
+
+def test_missing_latest_template_is_a_failed_scan(huangguo_scan, monkeypatch):
+    from bs4 import BeautifulSoup
+    from uav_downloader.sites import huangguo
+    worker, cfg, browser, logs, downloaded = huangguo_scan
+    empty = BeautifulSoup('<main><section class="hg-list-page"><div class="hg-card-grid" '
+                          'data-channel-panel="latest" data-panel-total="100"></div>'
+                          '</section></main>', 'html.parser')
+    monkeypatch.setattr(huangguo, '_page_soup', lambda _url: empty)
+    assert worker._scan_and_download(cfg) is False
+    assert not cfg['first_run_done'] and not downloaded
+    assert any('[ERR]' in line and 'latest' in line for line in logs)
+    assert not any('no videos' in line for line in logs)
+
+
 def test_huangguo_watcher_keeps_numbered_episodes_and_destination(huangguo_scan, monkeypatch):
     worker, cfg, browser, _logs, downloaded = huangguo_scan
     monkeypatch.setattr(browser, 'fetch_page', lambda url, **kw: [] if url.rstrip('/').endswith('/2') else _episodes('2026-10-10'))

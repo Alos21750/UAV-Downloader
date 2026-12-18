@@ -1628,6 +1628,8 @@ class ModernApp(ctk.CTk):
         self._card_widgets: dict = {}  # url -> {card, sel_btn}
         self._dl_rows: dict = {}   # url -> {row, state_lbl, name_lbl, pb, pct, spd, remove}
         self._dl_filter = 'all'
+        self._dl_query = ''
+        self._dl_search_timer = None
         self._batch_was_busy = False
         self._batch_notified = True
         self._dl_empty_lbl = None
@@ -2763,6 +2765,19 @@ class ModernApp(ctk.CTk):
             unselected_hover_color=BG_CARD_HOVER,
             text_color=TEXT_PRI, font=(ui_font(), 12, 'bold')).pack(
                 side='left', padx=16, pady=8)
+
+        self._dl_search_var = ctk.StringVar(value=self._dl_query)
+        self._dl_search_var.trace_add('write', self._on_queue_search)
+        ctk.CTkButton(filter_bar, text='×', width=32, height=32, fg_color=BG_INPUT,
+                      hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
+                      command=lambda: self._dl_search_var.set('')).pack(side='right', padx=(6, 16))
+        self._dl_search_entry = ctk.CTkEntry(
+            filter_bar, textvariable=self._dl_search_var, width=170, height=32,
+            fg_color=BG_INPUT, text_color=TEXT_PRI, border_color=BORDER)
+        self._dl_search_entry.pack(side='right')
+        self._dl_search_entry.bind('<Escape>', lambda _event: self._dl_search_var.set(''))
+        ctk.CTkLabel(filter_bar, text=T('queue_search'), text_color=TEXT_SEC,
+                     font=(ui_font(), 12)).pack(side='right', padx=8)
 
         # ── Download list ───────────────────────────────────────────
         self._dl_scroll = ScrollableFrame(
@@ -5044,6 +5059,20 @@ class ModernApp(ctk.CTk):
     def _on_download_filter_change(self, label):
         reverse = {value: key for key, value in self._dl_filter_labels.items()}
         self._dl_filter = reverse.get(label, 'all')
+        self._refresh_queue_filter()
+
+    def _on_queue_search(self, *_):
+        self._dl_query = self._dl_search_var.get()
+        if self._dl_search_timer is not None:
+            self.after_cancel(self._dl_search_timer)
+        self._dl_search_timer = self.after(180, self._refresh_queue_filter)
+
+    def _refresh_queue_filter(self):
+        if self._dl_search_timer is not None:
+            self.after_cancel(self._dl_search_timer)
+            self._dl_search_timer = None
+        if self._is_closing or self._rebuilding:
+            return
         self._dl_gen += 1
         for widgets in self._dl_rows.values():
             try:
@@ -5054,9 +5083,9 @@ class ModernApp(ctk.CTk):
         self._refresh_downloads(schedule=False)
 
     def _filtered_download_items(self, items):
-        if self._dl_filter == 'all':
+        if self._dl_filter == 'all' and not self._dl_query:
             return items  # Already a private list snapshot from get_items().
-        return filter_items(items, self._dl_filter)
+        return filter_items(items, self._dl_filter, self._dl_query)
 
     def _notify_batch_complete(self):
         if not config.get_notify_on_complete() or self._is_closing:

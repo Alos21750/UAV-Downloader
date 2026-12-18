@@ -499,12 +499,17 @@ def _detail_date(soup, data):
 
 def _parse_videos(soup, listing_url):
     videos, seen = [], set()
-    if not soup.select_one('main .hg-list-page'):
+    listing = soup.select_one('main .hg-list-page')
+    if not listing:
         raise ValueError('Huangguo listing layout is unrecognized')
-    for card in soup.select('main .hg-list-page .hg-card-grid .hg-drama-card'):
-        grid = card.find_parent(class_='hg-card-grid')
-        if grid and grid.get('data-channel-panel') not in (None, 'latest'):
-            continue
+    # Page one now renders Hot and stores Latest in an inert sibling
+    # template. Use only Latest for channels, never the visible fallback.
+    panels = listing.select('.hg-card-grid[data-channel-panel="latest"], '
+                            'template[data-panel-cards="latest"]')
+    if not panels:
+        panels = listing.select('.hg-card-grid:not([data-channel-panel])')
+    cards = [card for panel in panels for card in panel.select('.hg-drama-card')]
+    for card in cards:
         a = card.select_one('a.hg-drama-card__cover-link[href]')
         url = canonical_url(urljoin(HUANGGUO_ROOT, a.get('href', ''))) if a else ''
         if not url or url in seen:
@@ -516,12 +521,15 @@ def _parse_videos(soup, listing_url):
         updated = card.select_one('[data-ep-at]')
         date = _date(updated.get('data-ep-at')) if updated else ''
         videos.append({
-            'url': url, 'title': _clean(title.get_text(' ', strip=True) if title else ''),
+            'url': url, 'title': _clean(title.get_text(' ', strip=True, types=None) if title else ''),
             'thumbnail': '', 'duration': '', 'date': date, 'author': '',
             '_date_kind': 'series_updated' if date else 'unknown',
             '_series_revision': _revision(updated.get('data-ep-at')) if updated else None,
             '_source_listing_url': listing_url,
         })
+    if not videos and (cards or any(_revision(p.get('data-panel-total')) for p in panels)
+                       or (not panels and listing.select_one('.hg-drama-card'))):
+        raise ValueError('Huangguo latest listing unavailable: expected series cards were not found')
     return videos
 
 

@@ -54,7 +54,7 @@ def _submit_controls():
     root = ctk.CTk()
     root.withdraw()
     try:
-        app = Mock(_dest="download", _url_input="", _dl_filter="all",
+        app = Mock(_dest="download", _url_input="", _dl_filter="all", _dl_query="saved",
                    _speed_mbps=2.5, _tab_frames={"download": root})
         app._speed_label.return_value = "2.5 MB/s"
         ModernApp._build_download_tab(app)
@@ -69,6 +69,10 @@ def _submit_controls():
                       and w.cget("text") == T("download_btn"))
         assert entry.master is submit.master
         assert entry._entry.bind("<Return>")
+        assert app._dl_search_entry.get() == "saved"
+        assert app._dl_search_entry._entry.bind("<Escape>")
+        app._dl_search_var.set("updated")
+        app._on_queue_search.assert_called_once()
         submit.invoke()
         app._download_url.assert_called_once_with()
     finally:

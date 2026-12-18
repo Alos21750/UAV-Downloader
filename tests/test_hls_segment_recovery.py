@@ -54,6 +54,66 @@ def _seed_cache(job, calls):
     return cache
 
 
+def _merge_fixture(tmp_path):
+    job, calls = _job(tmp_path, '#EXTM3U\n#EXTINF:1,\na\n#EXTINF:1,\nb\n',
+                      {'a': (200, PACKET), 'b': (200, PACKET)})
+    del job._mergeMp4Chunks
+    job._remux_to_mp4 = lambda *_: False
+    return job, calls
+
+
+@pytest.mark.parametrize('damage', [None, b'', PACKET[:120], bytes(188)])
+def test_merge_repairs_only_lost_cache_entries(tmp_path, damage):
+    job, calls = _merge_fixture(tmp_path)
+    merge = job._mergeMp4Chunks
+
+    def lose_once():
+        job._mergeMp4Chunks = merge
+        part = Path(job._seg_savename(1))
+        if damage is None:
+            part.unlink()
+        else:
+            part.write_bytes(damage)
+        return merge()
+
+    job._mergeMp4Chunks = lose_once
+    assert job.start_download()
+    assert calls.count('a') == 1 and calls.count('b') == 2
+    assert Path(job._get_video_savename()).read_bytes() == PACKET * 2
+
+
+def test_merge_repair_stops_on_repeated_loss_at_open(tmp_path, monkeypatch):
+    job, calls = _merge_fixture(tmp_path)
+    original = base.storage_open
+
+    def lose_at_open(path, mode):
+        if mode == 'rb' and path == job._seg_savename(1):
+            Path(path).unlink()
+        return original(path, mode)
+
+    monkeypatch.setattr(base, 'storage_open', lose_at_open)
+    with pytest.raises(base.DownloadIncompleteError) as err:
+        job.start_download()
+    assert err.value.remaining_segments == 1
+    assert calls.count('b') == 2 and calls.count('a') == 1
+    assert not Path(job._get_video_savename()).exists()
+    assert Path(job._seg_savename(0)).read_bytes() == PACKET
+
+
+def test_merge_does_not_treat_disconnected_storage_as_missing_segment(tmp_path):
+    job, calls = _merge_fixture(tmp_path)
+    merge = job._mergeMp4Chunks
+
+    def disconnect():
+        Path(job._temp_folder).rename(tmp_path / 'offline')
+        return merge()
+
+    job._mergeMp4Chunks = disconnect
+    with pytest.raises(base.StorageWriteError):
+        job.start_download()
+    assert calls.count('b') == calls.count('a') == 1
+
+
 def test_rotating_keys_ivs_and_clear_segments(tmp_path):
     keys = [b'A' * 16, b'B' * 16]
     manifest = ('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:20\n#EXTINF:1,\nclear0\n'

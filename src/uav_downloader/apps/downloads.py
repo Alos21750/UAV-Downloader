@@ -134,19 +134,21 @@ def video_code(url: str, title: str = '') -> str:
     return path or str(url or '')
 
 
-def filter_items(items, filter_name: str):
+def filter_items(items, filter_name: str, query: str = ''):
     key = str(filter_name or 'all').strip().lower()
-    if key == 'active':
-        return [item for item in items if item.state in ACTIVE_STATES]
-    if key == 'queued':
-        return [item for item in items if item.state in QUEUED_STATES]
-    if key == 'failed':
-        return [item for item in items if item.state in FAILED_STATES]
-    if key == 'done':
-        return [item for item in items if item.state in DONE_STATES]
-    if key == 'paused':
-        return [item for item in items if item.state in PAUSED_STATES]
-    return list(items)
+    states = {'active': ACTIVE_STATES, 'queued': QUEUED_STATES, 'failed': FAILED_STATES,
+              'done': DONE_STATES, 'paused': PAUSED_STATES}.get(key)
+    terms = query.casefold().split()
+    results = []
+    for item in items:
+        if states and item.state not in states:
+            continue
+        if terms:
+            text = f'{item.site} {item.name} {item.url}'.casefold()
+            if not all(term in text for term in terms):
+                continue
+        results.append(item)
+    return results
 
 
 def storage_problem_code(error: object) -> str:
