@@ -161,3 +161,318 @@ def test_resume_never_follows_a_nonregular_cache_target(tmp_path):
     with pytest.raises(base.StorageWriteError):
         job.start_download()
     assert link.is_symlink() and unrelated.read_bytes() == PACKET and calls == ['playlist']
+
+
+@pytest.mark.parametrize('expired_status', [403, 410])
+def test_playlist_refresh_recovers_expired_signed_segment_urls(tmp_path, expired_status):
+    playlist_calls = []
+    info_calls = []
+    seg_calls = []
+    expired_manifest = '#EXTM3U\n#EXTINF:2,\nseg0?token=old\n#EXTINF:2,\nseg1?token=old\n'
+    fresh_manifest = '#EXTM3U\n#EXTINF:2,\nseg0?token=new\n#EXTINF:2,\nseg1?token=new\n'
+
+    job = base.M3U8Crawler.__new__(base.M3U8Crawler)
+    job._cancel_job = False
+    job._url = 'https://example.invalid/video/1'
+    job._dest_folder, job._dirName, job._targetName = str(tmp_path), 'fixture', 'original_title'
+    job._imageUrl = 'https://example.invalid/thumb.jpg'
+    job._temp_folder = str(tmp_path)
+    job._speed_lock = threading.Lock()
+    job._segment_retry_rounds = 3
+    job._segment_retry_base_delay = 0
+    job._segment_retry_max_delay = 0
+    job._max_workers = 1
+    job._progress_callback = None
+    job._m3u8url = 'https://example.invalid/playlist.m3u8?token=old'
+    job._extra_headers = {'Referer': 'https://example.invalid/'}
+    job._create_dest_folder = job.download_image = lambda: None
+    job.is_target_video_exist = lambda: False
+    job._mergeMp4Chunks = lambda: True
+
+    def refresh_infos():
+        info_calls.append(1)
+        job._targetName = 'mutated_title_must_be_ignored'
+        job._imageUrl = 'https://example.invalid/mutated.jpg'
+        job._m3u8url = 'https://example.invalid/playlist.m3u8?token=new'
+
+    job.get_url_infos = refresh_infos
+
+    def get(url, **kwargs):
+        if 'playlist.m3u8' in url:
+            playlist_calls.append(url)
+            body = fresh_manifest if 'token=new' in url else expired_manifest
+            return SimpleNamespace(status_code=200, text=body, url=url)
+        seg_calls.append(url)
+        if 'seg0' in url:
+            return SimpleNamespace(status_code=200, content=PACKET, close=lambda: None)
+        if 'token=old' in url:
+            return SimpleNamespace(status_code=expired_status, content=b'', close=lambda: None)
+        return SimpleNamespace(status_code=200, content=PACKET, close=lambda: None)
+
+    job._media_get = get
+
+    assert job.start_download() is True
+    assert len(info_calls) == 1
+    assert len(playlist_calls) == 2
+    assert job._targetName == 'original_title'
+    assert job._imageUrl == 'https://example.invalid/thumb.jpg'
+    assert sum('seg0' in u for u in seg_calls) == 1
+    assert any('seg1?token=old' in u for u in seg_calls)
+    assert any('seg1?token=new' in u for u in seg_calls)
+
+
+def test_playlist_refresh_rejects_mismatched_timeline_and_rolls_back(tmp_path):
+    first_manifest = '#EXTM3U\n#EXTINF:2,\nseg0?v=1&token=old\n#EXTINF:2,\nseg1?v=1&token=old\n'
+    changed_manifest = '#EXTM3U\n#EXTINF:4,\nseg0?v=2&token=new\n#EXTINF:4,\nseg1?v=2&token=new\n'
+
+    job = base.M3U8Crawler.__new__(base.M3U8Crawler)
+    job._cancel_job = False
+    job._url = 'https://example.invalid/video/1'
+    job._dest_folder, job._dirName, job._targetName = str(tmp_path), 'fixture', 'fixture'
+    job._imageUrl = None
+    job._temp_folder = str(tmp_path)
+    job._speed_lock = threading.Lock()
+    job._segment_retry_rounds = 2
+    job._segment_retry_base_delay = 0
+    job._segment_retry_max_delay = 0
+    job._max_workers = 1
+    job._progress_callback = None
+    job._m3u8url = 'https://example.invalid/playlist.m3u8?token=old'
+    job._extra_headers = {'Referer': 'https://example.invalid/old'}
+    job._create_dest_folder = job.download_image = lambda: None
+    job.is_target_video_exist = lambda: False
+    job._mergeMp4Chunks = lambda: True
+
+    def refresh_infos():
+        job._m3u8url = 'https://example.invalid/playlist.m3u8?token=new'
+        job._extra_headers = {'Referer': 'https://example.invalid/new'}
+
+    job.get_url_infos = refresh_infos
+
+    def get(url, **kwargs):
+        if 'playlist.m3u8' in url:
+            body = changed_manifest if 'token=new' in url else first_manifest
+            return SimpleNamespace(status_code=200, text=body, url=url)
+        if 'seg0' in url:
+            return SimpleNamespace(status_code=200, content=PACKET, close=lambda: None)
+        return SimpleNamespace(status_code=403, content=b'', close=lambda: None)
+
+    job._media_get = get
+
+    with pytest.raises(base.DownloadIncompleteError) as exc:
+        job.start_download()
+    assert exc.value.remaining_segments == 1
+    assert job._m3u8url == 'https://example.invalid/playlist.m3u8?token=old'
+    assert job._extra_headers == {'Referer': 'https://example.invalid/old'}
+    assert all('v=1' in seg_url for seg_url in job._tsList)
+
+
+def test_supjav_refresh_stays_pinned_to_active_source_and_rolls_back(tmp_path):
+    from uav_downloader.sites.supjav import SiteSupJav
+
+    job = SiteSupJav.__new__(SiteSupJav)
+    job._cancel_job = False
+    job._url = 'https://supjav.com/12345.html'
+    job._dest_folder, job._dirName, job._targetName = str(tmp_path), 'fixture', 'fixture'
+    job._imageUrl = None
+    job._speed_lock = threading.Lock()
+    job._hls_source_name = 'FST'
+    job._m3u8url = 'https://fst.example/playlist.m3u8?t=old&s=old'
+    job._extra_headers = {'Referer': 'https://fst.example/embed'}
+    job._hls_sources = [
+        ('EVS', 'https://evs.example/playlist.m3u8?t=old&s=old', {'Referer': 'https://evs.example/'}),
+        ('FST', job._m3u8url, job._extra_headers),
+    ]
+    job._resolution_pref = 'highest'
+
+    def fake_media_get(url, **kw):
+        token = 'new' if 't=new' in url else 'old'
+        return SimpleNamespace(
+            status_code=200,
+            text=f'#EXTM3U\n#EXTINF:2,\nseg0.ts?token={token}\n',
+            url=url,
+        )
+
+    job._media_get = fake_media_get
+    job._create_m3u8()
+    job._pending_set = {(0, job._tsList[0])}
+
+    def fake_get_url_infos_ok():
+        job._hls_sources = [
+            ('EVS', 'https://evs.example/playlist.m3u8?t=new&s=new', {'Referer': 'https://evs.example/'}),
+            ('FST', 'https://fst.example/playlist.m3u8?t=new&s=new', {'Referer': 'https://fst.example/embed2'}),
+        ]
+        job._m3u8url = job._hls_sources[0][1]
+        job._extra_headers = job._hls_sources[0][2]
+
+    job.get_url_infos = fake_get_url_infos_ok
+    assert job._refresh_playlist_urls() is True
+    assert job._m3u8url == 'https://fst.example/playlist.m3u8?t=new&s=new'
+    assert job._extra_headers == {'Referer': 'https://fst.example/embed2'}
+    assert job._pending_set == {(0, 'https://fst.example/seg0.ts?token=new')}
+
+    # If the active provider vanishes on refresh, roll back cleanly.
+    def fake_get_url_infos_missing():
+        job._hls_sources = [('EVS', 'https://evs.example/playlist.m3u8', {'Referer': 'https://evs.example/'})]
+        job._m3u8url = job._hls_sources[0][1]
+
+    job.get_url_infos = fake_get_url_infos_missing
+    assert job._refresh_playlist_urls() is False
+    assert job._m3u8url == 'https://fst.example/playlist.m3u8?t=new&s=new'
+
+
+def test_huangguo_refresh_restores_cdn_headers_on_rollback(tmp_path):
+    from uav_downloader.sites.huangguo import SiteHuangguo
+
+    job = SiteHuangguo.__new__(SiteHuangguo)
+    job._cancel_job = False
+    job._url = 'https://huangguoai.com/video/1'
+    job._dest_folder, job._dirName, job._targetName = str(tmp_path), 'fixture', 'fixture'
+    job._imageUrl = None
+    job._speed_lock = threading.Lock()
+    job._m3u8url = 'https://cdn.example/index.m3u8?sig=old'
+    job._cdn = {'auth': 'old-auth', 'app': 'app1', 'manifest': True, 'other': True}
+    job._media_origin = ('cdn.example', 443)
+    job._tsList = ['https://cdn.example/0.ts']
+    job._segment_crypto = [(None, None)]
+    job._key_content = job._key_iv = job._key_method = None
+    job._media_sequence = 0
+    job._playlist_fingerprint = 'original-fp'
+    job._pending_set = {(0, job._tsList[0])}
+
+    def fake_infos():
+        job._cdn = {'auth': 'new-auth', 'app': 'app2', 'manifest': True, 'other': True}
+        job._media_origin = ('other.example', 443)
+        job._m3u8url = 'https://other.example/index.m3u8?sig=new'
+
+    job.get_url_infos = fake_infos
+    job._media_get = lambda url, **kw: SimpleNamespace(
+        status_code=200,
+        text='#EXTM3U\n#EXTINF:2,\n0.ts\n',
+        url=url,
+    )
+
+    assert job._refresh_playlist_urls() is False
+    assert job._cdn == {'auth': 'old-auth', 'app': 'app1', 'manifest': True, 'other': True}
+    assert job._media_origin == ('cdn.example', 443)
+    assert job._m3u8url == 'https://cdn.example/index.m3u8?sig=old'
+
+
+def test_merge_repairs_missing_or_truncated_segment_before_failing(tmp_path):
+    import shutil
+
+    manifest = '#EXTM3U\n#EXTINF:2,\nseg0\n#EXTINF:2,\nseg1\n'
+    seg0 = PACKET[:-1] + b'0'
+    seg1 = PACKET[:-1] + b'1'
+    job, calls = _job(tmp_path, manifest, {'seg0': (200, seg0), 'seg1': (200, seg1)})
+    job._remux_to_mp4 = lambda merged, out_mp4, _wd: (shutil.copyfile(merged, out_mp4) or True)
+    job._mergeMp4Chunks = base.M3U8Crawler._mergeMp4Chunks.__get__(job, base.M3U8Crawler)
+
+    orig_prepare = job._prepareCrawl
+
+    def prepare_then_delete_seg1():
+        orig_prepare()
+        # Simulate AV/cleaner deleting segment 1 between crawl and merge.
+        Path(job._seg_savename(1)).unlink()
+
+    job._prepareCrawl = prepare_then_delete_seg1
+
+    assert job.start_download() is True
+    assert calls.count('seg0') == 1
+    assert calls.count('seg1') == 2
+    assert (tmp_path / 'fixture.mp4').read_bytes() == seg0 + seg1
+
+
+def test_merge_repair_failure_raises_resumable_download_incomplete_error(tmp_path):
+    from uav_downloader.apps.downloads import classify_download_problem
+
+    manifest = '#EXTM3U\n#EXTINF:2,\nseg0\n#EXTINF:2,\nseg1\n'
+    resources = {'seg0': (200, PACKET), 'seg1': (200, PACKET)}
+    job, calls = _job(tmp_path, manifest, resources)
+    job._mergeMp4Chunks = base.M3U8Crawler._mergeMp4Chunks.__get__(job, base.M3U8Crawler)
+
+    orig_prepare = job._prepareCrawl
+
+    def prepare_then_corrupt_and_break_upstream():
+        orig_prepare()
+        # Truncate segment 1 to 0 bytes and make repair request fail with HTTP 503.
+        Path(job._seg_savename(1)).write_bytes(b'')
+        resources['seg1'] = (503, b'')
+
+    job._prepareCrawl = prepare_then_corrupt_and_break_upstream
+
+    with pytest.raises(base.DownloadIncompleteError, match='HTTP 503') as exc:
+        job.start_download()
+    assert exc.value.remaining_segments == 1
+    assert classify_download_problem(exc.value, '未完成').code == 'incomplete_segments'
+    assert calls.count('seg0') == 1 and calls.count('seg1') == 2
+
+
+def test_merge_missing_cache_directory_raises_storage_error_not_retry(tmp_path):
+    import shutil
+
+    manifest = '#EXTM3U\n#EXTINF:2,\nseg0\n'
+    job, calls = _job(tmp_path, manifest, {'seg0': (200, PACKET)})
+    job._mergeMp4Chunks = base.M3U8Crawler._mergeMp4Chunks.__get__(job, base.M3U8Crawler)
+
+    orig_prepare = job._prepareCrawl
+
+    def prepare_then_unmount_cache():
+        orig_prepare()
+        shutil.rmtree(job._temp_folder)
+
+    job._prepareCrawl = prepare_then_unmount_cache
+
+    with pytest.raises(base.StorageWriteError):
+        job.start_download()
+    assert calls.count('seg0') == 1
+
+
+def test_merge_repairs_segment_removed_mid_copy_and_exhausted_repair_raises_incomplete(tmp_path, monkeypatch):
+    import shutil
+
+    manifest = '#EXTM3U\n#EXTINF:2,\nseg0\n#EXTINF:2,\nseg1\n'
+    seg0 = PACKET[:-1] + b'0'
+    seg1 = PACKET[:-1] + b'1'
+    job, calls = _job(tmp_path, manifest, {'seg0': (200, seg0), 'seg1': (200, seg1)})
+    job._remux_to_mp4 = lambda merged, out_mp4, _wd: (shutil.copyfile(merged, out_mp4) or True)
+    job._mergeMp4Chunks = base.M3U8Crawler._mergeMp4Chunks.__get__(job, base.M3U8Crawler)
+
+    real_open = base.storage_open
+    removed_once = []
+
+    def disappearing_open(path, mode='r', *args, **kwargs):
+        if mode == 'rb' and str(path).endswith('000001.mp4') and not removed_once:
+            removed_once.append(True)
+            Path(path).unlink()
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(base, 'storage_open', disappearing_open)
+    assert job.start_download() is True
+    assert calls.count('seg0') == 1 and calls.count('seg1') == 2
+    assert (tmp_path / 'fixture.mp4').read_bytes() == seg0 + seg1
+
+    # When repair budget is 0 and a segment is missing before merge, raise DownloadIncompleteError.
+    job2, calls2 = _job(tmp_path / 'second', manifest, {'seg0': (200, seg0), 'seg1': (200, seg1)})
+    (tmp_path / 'second').mkdir()
+    job2._max_merge_repairs = 0
+    job2._mergeMp4Chunks = base.M3U8Crawler._mergeMp4Chunks.__get__(job2, base.M3U8Crawler)
+    orig_prepare2 = job2._prepareCrawl
+
+    def prepare_then_delete():
+        orig_prepare2()
+        Path(job2._seg_savename(1)).unlink()
+
+    job2._prepareCrawl = prepare_then_delete
+    monkeypatch.setattr(base, 'storage_open', real_open)
+    with pytest.raises(base.DownloadIncompleteError, match='missing before merge') as exc:
+        job2.start_download()
+    assert exc.value.remaining_segments == 1
+    assert calls2.count('seg1') == 1
+
+
+def test_non_missing_merge_failure_still_raises_merge_publish_failed(tmp_path):
+    job, _ = _job(tmp_path, '#EXTM3U\n#EXTINF:2,\nseg0\n', {'seg0': (200, PACKET)})
+    job._mergeMp4Chunks = lambda: 0
+    with pytest.raises(Exception, match='merge/publish failed'):
+        job.start_download()

@@ -643,6 +643,8 @@ class M3U8Crawler:
     segment_retry_rounds = 6
     segment_retry_base_delay = 1.5
     segment_retry_max_delay = 6.0
+    max_playlist_refreshes = 2
+    max_merge_repairs = 1
 
     @classmethod
     def validate_url(cls, url):
@@ -900,6 +902,68 @@ class M3U8Crawler:
         self._key_method = 'AES-128' if self._key_content else None
         self._playlist_fingerprint = hls_cache.fingerprint(self, m3u8obj, downloadurl, best)
 
+    def _snapshot_playlist_state(self):
+        return {
+            '_m3u8url': getattr(self, '_m3u8url', None),
+            '_targetName': getattr(self, '_targetName', None),
+            '_imageUrl': getattr(self, '_imageUrl', None),
+            '_extra_headers': dict(getattr(self, '_extra_headers', None) or {}),
+            '_tsList': list(getattr(self, '_tsList', None) or []),
+            '_segment_crypto': list(getattr(self, '_segment_crypto', None) or []),
+            '_key_content': getattr(self, '_key_content', None),
+            '_key_iv': getattr(self, '_key_iv', None),
+            '_key_method': getattr(self, '_key_method', None),
+            '_media_sequence': getattr(self, '_media_sequence', 0),
+            '_playlist_fingerprint': getattr(self, '_playlist_fingerprint', None),
+        }
+
+    def _restore_playlist_state(self, snapshot):
+        for attr, value in snapshot.items():
+            setattr(self, attr, value)
+
+    def _refresh_source_info(self):
+        has_custom = (
+            type(self).get_url_infos is not M3U8Crawler.get_url_infos
+            or 'get_url_infos' in getattr(self, '__dict__', {})
+        )
+        if getattr(self, '_url', None) and has_custom:
+            self.get_url_infos()
+
+    def _refresh_playlist_urls(self):
+        """Re-fetch signed playlist/segment URLs when mid-download tokens expire.
+
+        Accepts the refreshed playlist only when it preserves the exact timeline
+        fingerprint and segment count so two timelines are never mixed.
+        """
+        if self._cancel_job or not getattr(self, '_tsList', None):
+            return False
+        snapshot = self._snapshot_playlist_state()
+        try:
+            self._refresh_source_info()
+            self._targetName = snapshot['_targetName']
+            self._imageUrl = snapshot['_imageUrl']
+            if self._cancel_job or not getattr(self, '_m3u8url', None):
+                self._restore_playlist_state(snapshot)
+                return False
+            self._create_m3u8()
+            old_fp = snapshot['_playlist_fingerprint']
+            new_fp = getattr(self, '_playlist_fingerprint', None)
+            if (len(self._tsList) != len(snapshot['_tsList'])
+                    or not old_fp or new_fp != old_fp):
+                self._restore_playlist_state(snapshot)
+                return False
+            with self._speed_lock:
+                self._pending_set = {
+                    (idx, self._tsList[idx])
+                    for idx, _ in self._pending_set
+                }
+            return True
+        except StorageWriteError:
+            raise
+        except Exception:
+            self._restore_playlist_state(snapshot)
+            return False
+
     def _make_cipher(self, seq_num=0):
         """Create a fresh AES cipher for one segment (thread-safe)."""
         segment_crypto = getattr(self, '_segment_crypto', None)
@@ -961,8 +1025,52 @@ class M3U8Crawler:
         except Exception:
             return False
 
+    def _missing_segment_indices(self):
+        try:
+            ordinary = hls_cache.plain_dir(self._temp_folder)
+        except OSError as exc:
+            raise StorageWriteError(
+                self._temp_folder, exc, operation='inspect cached segment'
+            ) from exc
+        if not ordinary:
+            raise StorageWriteError(
+                self._temp_folder,
+                OSError(errno.EINVAL, 'Unsafe segment cache directory'),
+                operation='inspect cached segment',
+            )
+        missing = []
+        for idx in range(len(self._tsList)):
+            seg = self._seg_savename(idx)
+            try:
+                info = os.stat(seg, follow_symlinks=False)
+            except FileNotFoundError:
+                missing.append(idx)
+                continue
+            except OSError as exc:
+                raise StorageWriteError(
+                    seg, exc, operation='inspect cached segment') from exc
+            if not stat.S_ISREG(info.st_mode):
+                raise StorageWriteError(
+                    seg,
+                    OSError(errno.EINVAL, 'Cached segment is not a regular file'),
+                    operation='inspect cached segment',
+                )
+            if info.st_size <= 0:
+                missing.append(idx)
+        return missing
+
     def _mergeMp4Chunks(self):
         start_time = time.time()
+        self._missing_merge_segments = []
+        missing = self._missing_segment_indices()
+        if missing:
+            self._missing_merge_segments = missing
+            if not self._cancel_job:
+                print(
+                    f"\n片段 {missing[0]} 遺失 (共缺 {len(missing)} 個片段), 合成失敗!!!",
+                    flush=True,
+                )
+            return 0
         saveName = self._get_video_savename()
         part = saveName + '.part'
         for p in (saveName, part):
@@ -992,11 +1100,26 @@ class M3U8Crawler:
                         return 0
                     seg = self._seg_savename(idx)
                     if not os.path.exists(seg):
+                        missing = self._missing_segment_indices()
+                        if idx not in missing:
+                            missing.append(idx)
+                        self._missing_merge_segments = sorted(missing)
                         if not self._cancel_job:
                             print(f"\n片段 {idx} 遺失, 合成失敗!!!", flush=True)
                         return 0
-                    with storage_open(seg, 'rb') as f:
-                        shutil.copyfileobj(f, out, 1024 * 1024)
+                    try:
+                        with storage_open(seg, 'rb') as f:
+                            shutil.copyfileobj(f, out, 1024 * 1024)
+                    except StorageWriteError as exc:
+                        if isinstance(exc.__cause__, FileNotFoundError):
+                            missing = self._missing_segment_indices()
+                            if idx not in missing:
+                                missing.append(idx)
+                            self._missing_merge_segments = sorted(missing)
+                            if not self._cancel_job:
+                                print(f"\n片段 {idx} 遺失, 合成失敗!!!", flush=True)
+                            return 0
+                        raise
                     remaining -= 1
                     print(f'\r合成影片中, 剩餘 {remaining} 個片段', end="")
             print()
@@ -1282,6 +1405,10 @@ class M3U8Crawler:
         self._denied_indices = set()
         self._denial_deferred = 0
         self._cached_at_start = total - self._job_total if self.respect_segment_denials else 0
+        max_playlist_refreshes = max(0, int(getattr(
+            self, '_max_playlist_refreshes',
+            getattr(self, 'max_playlist_refreshes', 2))))
+        playlist_refreshes = 0
         if self._cached_at_start and getattr(self, '_progress_callback', None):
             self._progress_callback(self._cached_at_start, total, 0)
         for round_num in range(1, max_rounds + 1):
@@ -1306,6 +1433,13 @@ class M3U8Crawler:
             still_pending = len(self._pending_set)
             if self._denial_deferred or still_pending == len(self._denied_indices):
                 break
+            if (not self._cancel_job and still_pending > 0 and round_num < max_rounds
+                    and not self.respect_segment_denials
+                    and playlist_refreshes < max_playlist_refreshes
+                    and any(code in self._round_failures for code in ('HTTP 403', 'HTTP 410'))):
+                playlist_refreshes += 1
+                if self._refresh_playlist_urls():
+                    print('\n[下載] 偵測到片段授權可能過期，已重新整理播放清單...', flush=True)
             if round_num < max_rounds:
                 print(f'\n重試第 {round_num} 次，剩餘 {still_pending} 片段...', flush=True)
                 if not self._cancel_job:
@@ -1400,12 +1534,34 @@ class M3U8Crawler:
     def _transfer_segments(self):
         if not self._cancel_job:
             self._prepareCrawl()
-        if not self._cancel_job and not self._pending_set:
+        merge_repairs = 0
+        max_merge_repairs = max(0, int(getattr(
+            self, '_max_merge_repairs',
+            getattr(self, 'max_merge_repairs', 1))))
+        while not self._cancel_job and not getattr(self, '_pending_set', None):
+            self._missing_merge_segments = []
             self._progress_unit = 'postprocess'
             merged = self._mergeMp4Chunks()
-            if not merged and not self._cancel_job:
+            if merged or self._cancel_job:
+                break
+            missing = list(getattr(self, '_missing_merge_segments', ()) or ())
+            if not missing:
                 raise Exception("merge/publish failed")
-        elif not self._cancel_job:
+            if merge_repairs < max_merge_repairs:
+                merge_repairs += 1
+                print(
+                    f'\n[合成] 偵測到 {len(missing)} 個片段遺失，嘗試重新下載補齊...',
+                    flush=True,
+                )
+                self._pending_set = {(idx, self._tsList[idx]) for idx in missing}
+                self._startCrawl()
+                continue
+            self._round_failures = {
+                'missing before merge': (len(missing), min(missing)),
+            }
+            self._pending_set = {(idx, self._tsList[idx]) for idx in missing}
+            break
+        if not self._cancel_job and getattr(self, '_pending_set', None):
             pending = len(self._pending_set)
             reasons = sorted(getattr(self, '_round_failures', {}).items(),
                              key=lambda item: (-item[1][0], item[0]))
