@@ -86,6 +86,7 @@ from uav_downloader.apps.downloads import (
     format_eta,
     load_url_file,
     next_schedule_epoch,
+    normalize_url_input,
     site_name,
     storage_problem_code,
     storage_preflight,
@@ -4706,7 +4707,7 @@ class ModernApp(ctk.CTk):
         return summary
 
     def _download_url(self):
-        url = self._dl_url_var.get().strip()
+        url = normalize_url_input(self._dl_url_var.get())
         if not url:
             return
         if not self._preflight_download_destination():
@@ -4870,7 +4871,7 @@ class ModernApp(ctk.CTk):
         filename_template = config.get_filename_template()
         due = next_schedule_epoch(config.get_download_schedule())
         # If the URL field has a listing URL, crawl it first
-        url = self._dl_url_var.get().strip()
+        url = normalize_url_input(self._dl_url_var.get())
         if url:
             if M3U8Sites.VaildateUrl(url):
                 dest = self._dest_var.get() or 'download'
