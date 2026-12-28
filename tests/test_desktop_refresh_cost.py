@@ -45,16 +45,52 @@ def test_log_burst_yields_to_ui_and_preserves_scroll_and_order():
     assert timer.call_args.args[0] == 300
 
 
-def test_browser_fill_batches_do_not_refresh_already_rendered_rows():
-    items = [SimpleNamespace(url=str(i)) for i in range(browse.MAX_VISIBLE_ROWS)]
-    app = Mock(_dl_rows={})
-    app._build_dl_row.side_effect = lambda item: {'url': item.url}
-    while browse.ModernApp._build_visible_rows(app, items, update_existing=False):
-        pass
-    assert app._build_dl_row.call_count == len(items)
-    app._update_dl_row.assert_not_called()
-    assert not browse.ModernApp._build_visible_rows(app, items)
-    assert app._update_dl_row.call_count == len(items)
+def test_treeview_sync_only_updates_rows_whose_cells_changed():
+    from uav_downloader.ui.download_list import DownloadListView
+
+    def make_view():
+        view = DownloadListView.__new__(DownloadListView)
+        view._tree = Mock()
+        view._tree.get_children.return_value = ()
+        view._order = []
+        view._rows = {}
+        view._photos = {}
+        view._thumb_urls = {}
+        view._tag_names = {}
+        view._state_colors = {}
+        view._mode = 'dark'
+        view._format_row = None
+        view._on_action = None
+        view._on_thumbnail = None
+        view._footer = Mock()
+        view._empty = Mock()
+        return view
+
+    def row(i, progress='10%'):
+        return {'url': f'u{i}', 'values': (f's{i}', f'n{i}', 'd', progress),
+                'state': '下載中', 'thumbnail': '', 'site': ''}
+
+    view = make_view()
+    rows = [row(i) for i in range(browse.MAX_VISIBLE_ROWS)]
+    view.sync(rows)
+    assert view._tree.insert.call_count == len(rows)
+    view._tree.item.assert_not_called()
+
+    # Unchanged refresh: no Treeview.item() calls at all.
+    view.sync(rows)
+    assert view._tree.insert.call_count == len(rows)
+    view._tree.item.assert_not_called()
+
+    # One progress cell changes -> exactly one row is written back.
+    rows[7] = row(7, progress='11%')
+    view.sync(rows)
+    view._tree.item.assert_called_once()
+    assert view._tree.item.call_args.args[0] == 'u7'
+
+    # Order change (filter/first new row) rebuilds in one native pass.
+    rows.insert(0, row(999))
+    view.sync(rows)
+    assert view._tree.insert.call_count == 2 * browse.MAX_VISIBLE_ROWS + 1
 
 
 def test_log_batch_survives_widget_error_and_concurrent_append():

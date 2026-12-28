@@ -1,0 +1,105 @@
+"""Real-Tk scenario for the ttk.Treeview download list prototype.
+
+Runs in a subprocess and exits 77 when no display is available, mirroring
+tests/test_browser_responsive_workspace.py.
+"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tkinter as tk
+
+
+def _treeview_list():
+    import customtkinter as ctk
+    from PIL import Image
+    from uav_downloader.ui.download_list import DownloadListView
+
+    root = ctk.CTk()
+    root.withdraw()
+    root.overrideredirect(True)
+    root.attributes("-alpha", 0)
+    root.geometry("1200x700+0+0")
+    actions, thumbs = [], []
+    view = DownloadListView(
+        root,
+        row_formatter=lambda row: row,
+        on_action=lambda action, url: actions.append((action, url)),
+        on_thumbnail=lambda url, thumb, site: thumbs.append((url, thumb, site)),
+        state_colors={'下載中': ('#C83E4B', '#F0525D'),
+                      '已下載': ('#2F7D4E', '#4FBA78')})
+    view.pack(fill='both', expand=True)
+    root.deiconify()
+    root.update()
+
+    def row(i, state='下載中', progress='42%'):
+        return {
+            'url': f'https://example.invalid/{i}',
+            'values': (state, f'title{i}', 'detail', progress, '1.2 MB/s',
+                       '↻ 暫停', '匯出', '▣', '✕'),
+            'state': state,
+            'thumbnail': f'https://img/{i}' if i == 0 else '',
+            'site': 'MissAV',
+        }
+
+    tree = view._tree
+    rows = [row(i) for i in range(3)]
+    view.sync(rows, hidden=5)
+    root.update()
+    assert list(tree.get_children()) == [r['url'] for r in rows]
+    assert tuple(tree.item(rows[0]['url'], 'values'))[0] == '下載中'
+    assert view._footer.winfo_ismapped()
+    assert thumbs == [(rows[0]['url'], 'https://img/0', 'MissAV')]
+
+    view.set_thumbnail(rows[0]['url'], Image.new('RGB', (160, 90), 'red'))
+    assert rows[0]['url'] in view._photos
+
+    # One changed progress cell is written back in place.
+    rows[1] = row(1, progress='55%')
+    view.sync(rows, hidden=5)
+    assert tuple(tree.item(rows[1]['url'], 'values'))[3] == '55%'
+
+    # Clicking the retry cell triggers the row action for that URL.
+    bbox = tree.bbox(rows[0]['url'], 'retry')
+    assert bbox, 'retry cell is not visible'
+    x, y, w, h = bbox
+    tree.event_generate('<Button-1>', x=x + w // 2, y=y + h // 2)
+    root.update()
+    assert actions == [('retry', rows[0]['url'])], actions
+
+    # Filter change (different order / subset) rebuilds rows natively.
+    rows = [rows[2], rows[1]]
+    view.sync(rows, hidden=0)
+    root.update()
+    assert list(tree.get_children()) == [r['url'] for r in rows]
+    assert not view._footer.winfo_ismapped()
+
+    # Empty state label shows above the (empty) tree.
+    view.sync([], hidden=0, empty_text='No downloads yet')
+    root.update()
+    assert list(tree.get_children()) == []
+    assert view._empty.winfo_ismapped()
+    root.destroy()
+
+
+if __name__ == '__main__':
+    try:
+        _treeview_list()
+    except tk.TclError as exc:
+        if 'display' not in str(exc).lower():
+            raise
+        print(f'Tk display unavailable: {exc}', file=sys.stderr)
+        sys.exit(77)
+
+
+def test_download_list_view_real_tk():
+    src = str(Path(__file__).resolve().parents[1] / 'src')
+    env = os.environ.copy()
+    env['PYTHONPATH'] = os.pathsep.join(filter(None, [src, env.get('PYTHONPATH')]))
+    result = subprocess.run([sys.executable, __file__], env=env,
+                            capture_output=True, text=True, errors='replace',
+                            timeout=60)
+    if result.returncode == 77:
+        import pytest
+        pytest.skip(result.stderr.strip())
+    assert result.returncode == 0, result.stderr

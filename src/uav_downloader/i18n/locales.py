@@ -1966,6 +1966,36 @@ STATE_LABELS = {
     '封鎖/解析失敗': {'en': 'Blocked', 'th': 'ถูกบล็อก/อ่านไม่ได้', 'zh': '封鎖或解析失敗', 'zh-Hans': '封锁或解析失败', 'ja': 'ブロック'},
 }
 
+# Download list (ttk.Treeview) column headings and row menu.
+for _key, _labels in {
+    'dl_col_state': {
+        'en': 'State', 'zh': '狀態', 'zh-Hans': '状态', 'ja': '状態', 'th': 'สถานะ'},
+    'dl_col_title': {
+        'en': 'Title', 'zh': '名稱', 'zh-Hans': '名称', 'ja': 'タイトル', 'th': 'ชื่อเรื่อง'},
+    'dl_col_detail': {
+        'en': 'Details', 'zh': '詳細資料', 'zh-Hans': '详情', 'ja': '詳細', 'th': 'รายละเอียด'},
+    'dl_col_progress': {
+        'en': 'Progress', 'zh': '進度', 'zh-Hans': '进度', 'ja': '進捗', 'th': 'ความคืบหน้า'},
+    'dl_col_speed': {
+        'en': 'Speed', 'zh': '速度', 'zh-Hans': '速度', 'ja': '速度', 'th': 'ความเร็ว'},
+    'dl_col_actions': {
+        'en': 'Actions', 'zh': '操作', 'zh-Hans': '操作', 'ja': '操作', 'th': 'การจัดการ'},
+    'dl_menu_default': {
+        'en': 'Retry / Pause / Resume', 'zh': '重試 / 暫停 / 繼續',
+        'zh-Hans': '重试 / 暂停 / 继续', 'ja': '再試行 / 一時停止 / 再開',
+        'th': 'ลองใหม่ / พัก / ทำต่อ'},
+    'dl_menu_folder': {
+        'en': 'Open folder', 'zh': '開啟資料夾', 'zh-Hans': '打开文件夹',
+        'ja': 'フォルダーを開く', 'th': 'เปิดโฟลเดอร์'},
+    'dl_menu_diagnostics': {
+        'en': 'Copy diagnostics', 'zh': '複製診斷資訊', 'zh-Hans': '复制诊断信息',
+        'ja': '診断情報をコピー', 'th': 'คัดลอกข้อมูลวินิจฉัย'},
+    'dl_menu_remove': {
+        'en': 'Remove', 'zh': '移除', 'zh-Hans': '移除', 'ja': '削除', 'th': 'ลบ'},
+}.items():
+    for _language, _text in _labels.items():
+        STRINGS[_language][_key] = _text
+
 # Active language - set before GUI init
 _current_lang = 'en'
 
