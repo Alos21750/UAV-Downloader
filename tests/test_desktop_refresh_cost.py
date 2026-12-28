@@ -45,16 +45,15 @@ def test_log_burst_yields_to_ui_and_preserves_scroll_and_order():
     assert timer.call_args.args[0] == 300
 
 
-def test_browser_fill_batches_do_not_refresh_already_rendered_rows():
-    items = [SimpleNamespace(url=str(i)) for i in range(browse.MAX_VISIBLE_ROWS)]
-    app = Mock(_dl_rows={})
-    app._build_dl_row.side_effect = lambda item: {'url': item.url}
-    while browse.ModernApp._build_visible_rows(app, items, update_existing=False):
-        pass
-    assert app._build_dl_row.call_count == len(items)
-    app._update_dl_row.assert_not_called()
-    assert not browse.ModernApp._build_visible_rows(app, items)
-    assert app._update_dl_row.call_count == len(items)
+def test_virtual_range_covers_viewport_with_bounded_overscan():
+    assert browse._virtual_range(0, 400, 100, 0) == (0, 0)
+    assert browse._virtual_range(0, 400, 100, 50, 10, 2) == (0, 6)
+    assert browse._virtual_range(1000, 400, 100, 13, 0, 1) == (9, 13)
+    assert browse._virtual_range(5000, 400, 100, 13, 0, 2) == (13, 13)
+    assert browse._virtual_range(-50, 400, 100, 13, 0, 0) == (0, 4)
+    # A single-page list still mounts only its visible rows plus overscan.
+    first, last = browse._virtual_range(0, 200, 90, 200, 7, 2)
+    assert first == 0 and last == 5
 
 
 def test_log_batch_survives_widget_error_and_concurrent_append():
@@ -93,31 +92,64 @@ def test_unchanged_watcher_progress_skips_redraw_but_polls_and_rebuilds():
     assert app._prog_bar.set.call_count == 3
 
 
+class _FakeCanvas:
+    def __init__(self, width=600, height=200):
+        self.width = width
+        self.height = height
+        self.top = 0.0
+        self.window_h = height
+        self.scrollregion = None
+
+    def winfo_exists(self):
+        return True
+
+    def winfo_width(self):
+        return self.width
+
+    def winfo_height(self):
+        return self.height
+
+    def canvasy(self, y):
+        return self.top + y
+
+    def itemconfigure(self, _item, **kwargs):
+        if 'height' in kwargs:
+            self.window_h = kwargs['height']
+
+    def configure(self, **kwargs):
+        if 'scrollregion' in kwargs:
+            self.scrollregion = kwargs['scrollregion']
+
+    def coords(self, _item, _x, y):
+        self.coords_y = y
+
+    def yview_moveto(self, fraction):
+        total = self.scrollregion[3] if self.scrollregion else self.window_h
+        self.top = fraction * max(0, total - self.height)
+
+
 class _FakeRow:
     def __init__(self):
-        self.calls = []
-        self.manager = ''
+        self.placed = None
+        self.forgets = 0
 
-    def pack(self, **kwargs):
-        self.calls.append(kwargs)
-        self.manager = 'pack'
-
-    def pack_forget(self):
-        self.calls.append('forget')
-        self.manager = ''
-
-    def winfo_manager(self):
-        return self.manager
-
-    def destroy(self):
-        raise AssertionError('download rows must be parked, not destroyed')
+    def place_forget(self):
+        self.forgets += 1
+        self.placed = None
 
 
-def _row_test_app(updated):
+def _virtual_app(monkeypatch):
+    monkeypatch.setattr(browse.tk.Frame, 'place',
+                        lambda widget, **kwargs: setattr(widget, 'placed', kwargs))
+    canvas = _FakeCanvas()
+    scroll = SimpleNamespace(_parent_canvas=canvas, _create_window_id=1)
     app = SimpleNamespace(
-        _dl_rows={}, _dl_row_pool={}, _dl_reorder=False,
-        _dl_footer_lbl=None, _build_gen=1, _is_closing=False)
-    built = []
+        _dl_scroll=scroll, _dl_rows={}, _dl_row_pool={},
+        _dl_virtual_items=[], _dl_hidden=0, _dl_reset_scroll=False,
+        _dl_layout_key=None, _dl_content_h=0, _dl_view_top=0.0,
+        _dl_footer_lbl=None, _dl_footer_sig=None, _build_gen=1,
+        _is_closing=False, _rebuilding=False)
+    built, updated = [], []
 
     def build(item):
         built.append(item.url)
@@ -131,64 +163,76 @@ def _row_test_app(updated):
     app._build_dl_row = build
     app._update_dl_row = lambda widget, item: updated.append(
         (widget['bound_url'], item.url))
-    app._rebind_dl_row = MethodType(browse.ModernApp._rebind_dl_row, app)
-    app._next_packed_row = MethodType(browse.ModernApp._next_packed_row, app)
-    app._dl_pack_anchor = MethodType(browse.ModernApp._dl_pack_anchor, app)
-    app.built = built
+    for name in ('_dl_scale', '_dl_canvas', '_park_dl_row',
+                 '_layout_dl_content', '_sync_dl_footer', '_rebind_dl_row',
+                 '_place_dl_row', '_apply_dl_items', '_render_dl_viewport'):
+        setattr(app, name, MethodType(getattr(browse.ModernApp, name), app))
+    app.built, app.updated, app.canvas = built, updated, canvas
     return app
 
 
-def test_filter_change_parks_rows_and_reuses_them_in_order():
-    items = [SimpleNamespace(url=f'https://missav.ai/en/mdhk-000{i}/')
-             for i in range(4)]
-    updated = []
-    app = _row_test_app(updated)
-    browse.ModernApp._sync_dl_rows(app, items[:3])
-    while browse.ModernApp._build_visible_rows(app, items[:3]):
-        pass
-    assert app.built == [item.url for item in items[:3]]
-    rows = {url: widget['row'] for url, widget in app._dl_rows.items()}
-
-    # Filtering out A and B hides them into the pool instead of destroying.
-    app._dl_reorder = True
-    browse.ModernApp._sync_dl_rows(app, items[2:3])
-    assert set(app._dl_rows) == {items[2].url}
-    assert set(app._dl_row_pool) == {items[0].url, items[1].url}
-    assert rows[items[0].url].calls.count('forget') == 1
-    assert rows[items[2].url].calls.count('forget') == 1
-    assert rows[items[2].url].winfo_manager() == 'pack'
-
-    # Restoring the full list reuses the parked widgets, in visible order.
-    app._dl_reorder = True
-    browse.ModernApp._sync_dl_rows(app, items)
-    assert not browse.ModernApp._build_visible_rows(app, items)
-    assert app.built == [item.url for item in items]
-    assert app._dl_rows[items[0].url]['row'] is rows[items[0].url]
-    assert app._dl_rows[items[1].url]['row'] is rows[items[1].url]
-    assert rows[items[0].url].calls[-1]['before'] is rows[items[2].url]
-    assert rows[items[1].url].calls[-1]['before'] is rows[items[2].url]
+def _placed_order(app):
+    return [url for url, widget in sorted(
+        app._dl_rows.items(),
+        key=lambda pair: pair[1]['row'].placed['y'])]
 
 
-def test_rebound_pooled_row_clears_caches_before_showing_new_url():
-    old = SimpleNamespace(url='https://missav.ai/en/old-0001/')
-    new = SimpleNamespace(url='https://missav.ai/en/new-0002/')
-    updated = []
-    app = _row_test_app(updated)
-    browse.ModernApp._sync_dl_rows(app, [old])
-    assert not browse.ModernApp._build_visible_rows(app, [old])
-    widget = app._dl_rows[old.url]
-    browse.ModernApp._sync_dl_rows(app, [])
-    assert app._dl_row_pool[old.url] is widget
+def test_virtual_list_mounts_viewport_and_recycles_rows_on_scroll(monkeypatch):
+    items = [SimpleNamespace(url=f'u{i}', state='已下載') for i in range(100)]
+    app = _virtual_app(monkeypatch)
+    browse.ModernApp._apply_dl_items(app, items, 0)
+    assert _placed_order(app) == [f'u{i}' for i in range(5)]
+    assert app.built == [f'u{i}' for i in range(5)]
+    assert app.canvas.scrollregion == (0, 0, 600, 7 + 100 * 90 + 7)
+    assert app._dl_rows['u0']['row'].placed == {
+        'x': 16, 'y': 7, 'width': 568, 'height': 76}
 
-    assert not browse.ModernApp._build_visible_rows(app, [new])
-    rebound = app._dl_rows[new.url]
+    # Scrolling to a disjoint window parks old rows and rebinds them instead
+    # of building a new widget per item.
+    app.canvas.top = 60 * 90
+    browse.ModernApp._render_dl_viewport(app)
+    mounted = _placed_order(app)
+    assert mounted == [f'u{i}' for i in range(57, 65)]
+    assert len(app.built) <= 9
+    assert set(app._dl_rows).isdisjoint(app._dl_row_pool)
+
+    # Further scrolling reuses the pool; the total number of widgets built is
+    # bounded by the viewport window, not the list length.
+    app.canvas.top = 90 * 90
+    browse.ModernApp._render_dl_viewport(app)
+    assert len(app._dl_rows) <= 9
+    assert len(app.built) <= 9
+    assert app._dl_rows['u90']['row'].placed['y'] == (
+        7 + 90 * 90 - 90 * 90)
+
+
+def test_rebound_pooled_row_clears_caches_before_showing_new_url(monkeypatch):
+    old = SimpleNamespace(url='old', state='已下載')
+    new = SimpleNamespace(url='new', state='已下載')
+    app = _virtual_app(monkeypatch)
+    browse.ModernApp._apply_dl_items(app, [old], 0)
+    widget = app._dl_rows['old']
+    browse.ModernApp._apply_dl_items(app, [new], 0)
+    rebound = app._dl_rows['new']
     assert rebound is widget
-    assert rebound['bound_url'] == new.url
+    assert rebound['bound_url'] == 'new'
     assert rebound['last_state'] is None and rebound['last_name'] is None
     assert rebound['last_detail'] is None and rebound['last_thumbnail'] is None
     assert rebound['last_progress'] == -1
     rebound['thumb_lbl'].configure.assert_called_once_with(image=None, text='')
-    assert updated[-1] == (new.url, new.url)
+    assert app.updated[-1] == ('new', 'new')
+    assert app.built == ['old']
+
+
+def test_mounting_a_filtered_tail_scrolls_back_to_a_valid_window(monkeypatch):
+    items = [SimpleNamespace(url=f'u{i}', state='已下載') for i in range(100)]
+    app = _virtual_app(monkeypatch)
+    browse.ModernApp._apply_dl_items(app, items, 0)
+    app.canvas.top = 150 * 90  # stale scroll position past the shortened list
+    browse.ModernApp._apply_dl_items(app, items[:4], 0)
+    assert _placed_order(app) == ['u0', 'u1', 'u2', 'u3']
+    assert len(app._dl_rows) == 4
+    assert app._dl_rows['u3']['row'].placed['y'] == 7 + 3 * 90 - 174
 
 
 def test_late_thumbnail_is_not_applied_to_a_rebound_row(monkeypatch):

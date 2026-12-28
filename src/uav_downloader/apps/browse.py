@@ -107,8 +107,17 @@ SLOW_REQUEUE_GRACE_SECONDS = 60
 SLOW_REQUEUE_MAX_ATTEMPTS = 3
 SETTINGS_INLINE_HELP_WRAP = 620
 MAX_VISIBLE_ROWS = 200
-ROW_BUILD_BUDGET = 40
 MAX_PERSIST_ROWS = 1000
+# Virtual download list geometry, in unscaled CustomTkinter units. Each row
+# occupies a fixed 90-unit slot: 76-unit card inside 7 units of padding.
+# Only rows intersecting the viewport (plus a small overscan) are created.
+DL_ROW_HEIGHT = 90
+DL_ROW_TOP_PAD = 7
+DL_ROW_BOTTOM_PAD = 7
+DL_ROW_INSET_X = 16
+DL_ROW_OVERSCAN = 2
+DL_FOOTER_TOP_PAD = 4
+DL_FOOTER_HEIGHT = 40
 HARD_LOAD_LIMIT = 5000
 CSV_PATH = config.queue_csv_path()
 ERR_BLOCKED = '__cf_blocked__'
@@ -167,6 +176,23 @@ def _visible_window(items, cap):
             if rank == 0 and len(bucket) == cap:
                 return bucket
     return list(islice(chain.from_iterable(buckets), cap))
+
+
+def _virtual_range(top, view_h, row_h, count, top_pad=0.0, overscan=0):
+    """Index range of fixed-height rows intersecting a scroll viewport.
+
+    ``top`` and ``view_h`` are content pixels, ``row_h`` is the scaled row
+    slot, and ``top_pad`` is the scaled offset before the first slot. The range
+    is clipped to ``[0, count)`` and padded by up to ``overscan`` rows.
+    """
+    if count <= 0 or row_h <= 0:
+        return 0, 0
+    view_h = max(1.0, float(view_h))
+    first = int((float(top) - top_pad) // row_h) - overscan
+    last = int((float(top) + view_h - top_pad) // row_h) + 1 + overscan
+    first = max(0, min(first, count))
+    last = max(first, min(last, count))
+    return first, last
 
 
 def _select_persist(items, cap):
@@ -1627,11 +1653,18 @@ class ModernApp(ctk.CTk):
         self._browse_empty_message = ''
         self._card_widgets: dict = {}  # url -> {card, sel_btn}
         self._dl_rows: dict = {}   # url -> {row, state_lbl, name_lbl, pb, pct, spd, remove}
-        # Hidden rows kept for reuse (bound URL -> widgets). Building or
-        # destroying one row costs ~20 ms in CustomTkinter, so filter and
-        # search changes hide rows here instead of destroying them.
+        # Only rows intersecting the download viewport are created; parked
+        # rows are reused instead of destroyed. See _render_dl_viewport().
         self._dl_row_pool: dict = {}
-        self._dl_reorder = False
+        self._dl_virtual_items: list = []
+        self._dl_hidden = 0
+        self._dl_reset_scroll = False
+        self._dl_layout_key = None
+        self._dl_content_h = 0
+        self._dl_view_top = 0.0
+        self._dl_footer_sig = None
+        self._dl_scroll_flush_id = None
+        self._dl_sb_pending = None
         self._dl_filter = 'all'
         self._dl_query = ''
         self._dl_search_timer = None
@@ -1639,8 +1672,6 @@ class ModernApp(ctk.CTk):
         self._batch_notified = True
         self._dl_empty_lbl = None
         self._dl_footer_lbl = None
-        self._dl_drain_id = None
-        self._dl_gen = 0
         self._thumb_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
         self._speed_mbps = config.get_speed_limit_mbps()
         self._download_autosave_ticks = 0
@@ -2272,10 +2303,16 @@ class ModernApp(ctk.CTk):
             self._card_widgets = {}
             self._dl_rows = {}
             self._dl_row_pool = {}
-            self._dl_reorder = False
+            self._dl_virtual_items = []
+            self._dl_hidden = 0
+            self._dl_reset_scroll = False
+            self._dl_layout_key = None
+            self._dl_content_h = 0
+            self._dl_view_top = 0.0
+            self._dl_footer_sig = None
+            self._dl_scroll_flush_id = None
+            self._dl_sb_pending = None
             self._dl_footer_lbl = None
-            self._dl_drain_id = None
-            self._dl_gen += 1
             self._categories = []
             self._selected_urls.clear()
             self._selected_videos.clear()
@@ -2792,6 +2829,7 @@ class ModernApp(ctk.CTk):
             scrollbar_button_color=BORDER,
             scrollbar_button_hover_color=BORDER_HOVER)
         self._dl_scroll.pack(fill='both', expand=True)
+        self._bind_dl_scroll()
 
     def _build_update_card(self, content):
         upd = ctk.CTkFrame(content, fg_color=BG_CARD, corner_radius=CARD_RADIUS,
@@ -5084,8 +5122,7 @@ class ModernApp(ctk.CTk):
             self._dl_search_timer = None
         if self._is_closing or self._rebuilding:
             return
-        self._dl_gen += 1
-        self._dl_reorder = True
+        self._dl_reset_scroll = True
         self._refresh_downloads(schedule=False)
 
     def _filtered_download_items(self, items):
@@ -5123,7 +5160,6 @@ class ModernApp(ctk.CTk):
                 T('clear_list'), T('clear_queue_confirm')):
             return
         self._dlmgr.clear_all()
-        self._dl_gen += 1
         self._last_download_save_sig = None
         try:
             self._dlmgr.save_csv(CSV_PATH)
@@ -5359,7 +5395,6 @@ class ModernApp(ctk.CTk):
                                    T('clear_saved_queue_confirm')):
             return
         self._dlmgr.clear_all()
-        self._dl_gen += 1
         self._last_download_save_sig = None
         try:
             self._dlmgr.save_csv(CSV_PATH)
@@ -5392,76 +5427,177 @@ class ModernApp(ctk.CTk):
         '已暫停': BG_BADGE,
     }
 
-    def _sync_dl_footer(self, hidden: int):
-        if hidden > 0:
+    def _dl_scale(self):
+        apply = getattr(getattr(self, '_dl_scroll', None),
+                        '_apply_widget_scaling', None)
+        if callable(apply):
+            try:
+                return apply
+            except Exception:
+                pass
+        return lambda value: value
+
+    def _dl_canvas(self):
+        scroll = getattr(self, '_dl_scroll', None)
+        return getattr(scroll, '_parent_canvas', None)
+
+    def _bind_dl_scroll(self):
+        scroll = getattr(self, '_dl_scroll', None)
+        canvas = getattr(scroll, '_parent_canvas', None)
+        if canvas is None or not isinstance(self, tk.Misc):
+            return
+        self._dl_scroll_flush_id = None
+        self._dl_sb_pending = None
+        try:
+            canvas.configure(yscrollcommand=self._on_dl_scroll)
+            canvas.bind('<Configure>', self._on_dl_viewport_configure, add='+')
+            # Replace CTkScrollableFrame's bbox-based scrollregion binding:
+            # the embedded frame is viewport-sized, so bbox("all") would
+            # collapse the virtual scroll height to one screen.
+            scroll.bind('<Configure>', self._on_dl_frame_configure)
+        except tk.TclError:
+            pass
+
+    def _on_dl_frame_configure(self, event=None):
+        scroll = getattr(self, '_dl_scroll', None)
+        canvas = getattr(scroll, '_parent_canvas', None)
+        if canvas is None:
+            return
+        try:
+            if (getattr(self, '_is_closing', False) or
+                    getattr(self, '_rebuilding', False)):
+                return
+            canvas_h = max(1, canvas.winfo_height())
+            width = int(event.width) if event is not None else canvas.winfo_width()
+            content_h = max(getattr(self, '_dl_content_h', 0) or canvas_h,
+                            canvas_h)
+            canvas.configure(scrollregion=(0, 0, max(1, width), content_h))
+            canvas.coords(scroll._create_window_id, 0, canvas.canvasy(0))
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _on_dl_viewport_configure(self, _event=None):
+        self._schedule_dl_flush()
+
+    def _schedule_dl_flush(self):
+        if (getattr(self, '_dl_scroll_flush_id', None) is not None or
+                getattr(self, '_is_closing', False) or
+                getattr(self, '_rebuilding', False)):
+            return
+        try:
+            self._dl_scroll_flush_id = self.after_idle(self._flush_dl_scroll)
+        except tk.TclError:
+            self._dl_scroll_flush_id = None
+
+    def _on_dl_scroll(self, first, last):
+        self._dl_sb_pending = (first, last)
+        self._schedule_dl_flush()
+
+    def _flush_dl_scroll(self):
+        self._dl_scroll_flush_id = None
+        if (getattr(self, '_is_closing', False) or
+                getattr(self, '_rebuilding', False)):
+            return
+        scroll = getattr(self, '_dl_scroll', None)
+        canvas = getattr(scroll, '_parent_canvas', None)
+        if canvas is None:
+            return
+        try:
+            if not canvas.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        # Thumb and rows are updated at most once per event-loop cycle, so a
+        # fast wheel burst or a geometry change cannot stack many layouts.
+        bounds = getattr(self, '_dl_sb_pending', None)
+        self._dl_sb_pending = None
+        if bounds is not None:
+            try:
+                scroll._scrollbar.set(*bounds)
+            except Exception:
+                pass
+        self._layout_dl_content(getattr(self, '_dl_hidden', 0))
+        self._render_dl_viewport(update_existing=False)
+
+    def _park_dl_row(self, widgets: dict):
+        try:
+            widgets['row'].place_forget()
+        except (tk.TclError, KeyError):
+            pass
+        widgets['_placed_index'] = None
+        widgets['_placed_width'] = None
+        widgets['_placed_y'] = None
+
+    def _sync_dl_footer(self, hidden: int, width: int):
+        scale = self._dl_scale()
+        n = len(getattr(self, '_dl_virtual_items', None) or ())
+        if hidden > 0 and n > 0:
             text = T('dl_list_more_not_shown', n=hidden)
             if self._dl_footer_lbl is None:
                 self._dl_footer_lbl = ctk.CTkLabel(
                     self._dl_scroll, text=text, text_color=TEXT_DIM,
                     font=(ui_font(), 11))
-                self._dl_footer_lbl.pack(fill='x', padx=12, pady=(4, 16))
             elif self._dl_footer_lbl.cget('text') != text:
-                # Rows are always inserted before this label, so changing its
-                # text must not re-pack it (that would relayout every tick).
                 self._dl_footer_lbl.configure(text=text)
-        elif self._dl_footer_lbl is not None:
-            try:
-                self._dl_footer_lbl.destroy()
-            except Exception:
-                pass
-            self._dl_footer_lbl = None
+            y = round(scale(DL_ROW_TOP_PAD + n * DL_ROW_HEIGHT)
+                      - getattr(self, '_dl_view_top', 0.0))
+            sig = (n, width, True, y)
+            if getattr(self, '_dl_footer_sig', None) != sig:
+                self._dl_footer_sig = sig
+                try:
+                    tk.Frame.place(
+                        self._dl_footer_lbl, x=scale(12), y=y,
+                        width=max(1, width - scale(24)),
+                        height=scale(DL_FOOTER_HEIGHT - DL_FOOTER_TOP_PAD))
+                except tk.TclError:
+                    pass
+        else:
+            self._dl_footer_sig = None
+            if self._dl_footer_lbl is not None:
+                try:
+                    self._dl_footer_lbl.place_forget()
+                except Exception:
+                    pass
 
-    def _sync_dl_rows(self, visible: list[DownloadItem]):
-        """Park rows outside the visible window instead of destroying them.
+    def _layout_dl_content(self, hidden: int):
+        """Size the scrollable frame for the whole virtual list.
 
-        A row costs ~20 ms to build and about as much to destroy, while hiding
-        or showing one is far cheaper. Rows keep their bound URL so returning
-        to a previous filter reuses them without a rebuild.
+        Rows live at fixed slots inside this frame; only the ones intersecting
+        the viewport exist as widgets.
         """
-        visible_set = {item.url for item in visible}
-        for url in list(self._dl_rows):
-            if url in visible_set:
-                continue
-            widgets = self._dl_rows.pop(url)
-            try:
-                widgets['row'].pack_forget()
-            except tk.TclError:
-                continue
-            self._dl_row_pool[url] = widgets
-        if not self._dl_reorder:
+        scroll = getattr(self, '_dl_scroll', None)
+        canvas = getattr(scroll, '_parent_canvas', None)
+        if canvas is None:
             return
-        self._dl_reorder = False
-        # After an explicit filter/search change, re-place the rows that stay
-        # visible in list order so restored rows can be inserted at their own
-        # positions instead of always landing at the end.
-        kept = [url for url in (item.url for item in visible)
-                if url in self._dl_rows]
-        for url in kept:
-            try:
-                self._dl_rows[url]['row'].pack_forget()
-            except tk.TclError:
-                pass
-        anchor = self._dl_pack_anchor()
-        for url in kept:
-            row = self._dl_rows[url]['row']
-            try:
-                if anchor is not None:
-                    row.pack(before=anchor, fill='x', padx=16, pady=7)
-                else:
-                    row.pack(fill='x', padx=16, pady=7)
-            except tk.TclError:
-                pass
-
-    def _dl_pack_anchor(self):
-        """The footer hint is kept last; rows are inserted before it."""
-        footer = getattr(self, '_dl_footer_lbl', None)
-        if footer is not None:
-            try:
-                if footer.winfo_manager() == 'pack':
-                    return footer
-            except tk.TclError:
-                pass
-        return None
+        try:
+            if not canvas.winfo_exists():
+                return
+            canvas_w = max(1, canvas.winfo_width())
+            canvas_h = max(1, canvas.winfo_height())
+        except tk.TclError:
+            return
+        scale = self._dl_scale()
+        n = len(getattr(self, '_dl_virtual_items', None) or ())
+        footer = bool(n and hidden > 0)
+        content_h = scale(
+            DL_ROW_TOP_PAD + n * DL_ROW_HEIGHT +
+            (DL_FOOTER_HEIGHT if footer else 0) + DL_ROW_BOTTOM_PAD) if n else canvas_h
+        content_h = max(content_h, canvas_h)
+        key = (n, footer, canvas_w, canvas_h, content_h)
+        if key == getattr(self, '_dl_layout_key', None):
+            return
+        self._dl_layout_key = key
+        self._dl_content_h = content_h
+        try:
+            # The embedded frame stays viewport-sized and is pinned to the
+            # canvas top on every scroll. A frame as tall as the scrollregion
+            # makes Windows repaint a huge window on each scroll step.
+            canvas.itemconfigure(
+                scroll._create_window_id, width=canvas_w, height=canvas_h)
+            canvas.configure(scrollregion=(0, 0, canvas_w, content_h))
+            canvas.coords(scroll._create_window_id, 0, canvas.canvasy(0))
+        except tk.TclError:
+            pass
 
     def _rebind_dl_row(self, widgets: dict, item: DownloadItem):
         """Point a pooled row at another URL and drop every cached field."""
@@ -5470,6 +5606,9 @@ class ModernApp(ctk.CTk):
                     'last_retry_action', 'last_thumbnail'):
             widgets[key] = None
         widgets['last_progress'] = -1
+        widgets['_placed_index'] = None
+        widgets['_placed_width'] = None
+        widgets['_placed_y'] = None
         label = widgets.get('thumb_lbl')
         if label is not None:
             try:
@@ -5481,91 +5620,122 @@ class ModernApp(ctk.CTk):
             except Exception:
                 pass
 
-    def _next_packed_row(self, visible: list[DownloadItem], index: int):
-        for later in visible[index + 1:]:
-            widgets = self._dl_rows.get(later.url)
-            if widgets is not None and widgets.get('row') is not None:
-                return widgets['row']
-        return self._dl_pack_anchor()
-
-    def _build_visible_rows(self, visible: list[DownloadItem], *,
-                            update_existing: bool = True) -> bool:
-        built = 0
-        more_to_build = False
-        pool = getattr(self, '_dl_row_pool', None)
-        for index, item in enumerate(visible):
-            widgets = self._dl_rows.get(item.url)
-            if widgets is not None:
-                if update_existing:
-                    self._update_dl_row(widgets, item)
-                continue
-            # A pooled row already bound to this URL only needs to be packed
-            # again; that is cheap and can be done for the whole list in one
-            # callback, which saves a full Tk layout pass per batch.
-            same_url = pool.get(item.url) if isinstance(pool, dict) else None
-            if same_url is None and built >= ROW_BUILD_BUDGET:
-                more_to_build = True
-                continue
-            try:
-                if same_url is not None:
-                    widgets = pool.pop(item.url)
-                    self._update_dl_row(widgets, item)
-                elif isinstance(pool, dict) and pool:
-                    widgets = pool.pop(next(iter(pool)))
-                    self._rebind_dl_row(widgets, item)
-                    self._update_dl_row(widgets, item)
-                else:
-                    widgets = self._build_dl_row(item)
-                self._dl_rows[item.url] = widgets
-            except Exception as e:
-                print(f'[download row build failed] {item.url}: {e}', flush=True)
-                continue
-            if same_url is None:
-                built += 1
-            row = widgets.get('row')
-            if row is not None:
-                next_row = self._next_packed_row(visible, index)
-                try:
-                    if next_row is not None:
-                        row.pack(before=next_row, fill='x', padx=16, pady=7)
-                    else:
-                        row.pack(fill='x', padx=16, pady=7)
-                except tk.TclError:
-                    pass
-        return more_to_build
-
-    def _arm_dl_drain(self):
-        if (self._dl_drain_id is not None or self._is_closing
-                or self._rebuilding):
+    def _place_dl_row(self, widgets: dict, index: int, parent_w: int,
+                      scale=None):
+        row = widgets.get('row')
+        if row is None:
             return
-        gen = self._dl_gen
+        if scale is None:
+            scale = self._dl_scale()
+        y = round(scale(DL_ROW_TOP_PAD + index * DL_ROW_HEIGHT)
+                  - getattr(self, '_dl_view_top', 0.0))
+        if (widgets.get('_placed_index') == index and
+                widgets.get('_placed_width') == parent_w and
+                widgets.get('_placed_y') == y):
+            return
         try:
-            self._dl_drain_id = self.after(
-                20, lambda g=gen: self._drain_dl_rows(g))
+            tk.Frame.place(
+                row, x=scale(DL_ROW_INSET_X), y=y,
+                width=max(1, parent_w - 2 * scale(DL_ROW_INSET_X)),
+                height=scale(DL_ROW_HEIGHT - 2 * DL_ROW_TOP_PAD))
         except tk.TclError:
-            self._dl_drain_id = None
+            return
+        widgets['_placed_index'] = index
+        widgets['_placed_width'] = parent_w
+        widgets['_placed_y'] = y
 
-    def _drain_dl_rows(self, gen: int):
-        self._dl_drain_id = None
-        if (self._is_closing or self._rebuilding or gen != self._dl_gen
-                or getattr(self, '_dl_scroll', None) is None):
+    def _apply_dl_items(self, visible: list[DownloadItem], hidden: int):
+        canvas = self._dl_canvas()
+        if canvas is None:
+            return
+        reset = getattr(self, '_dl_reset_scroll', False)
+        self._dl_reset_scroll = False
+        if reset:
+            try:
+                canvas.yview_moveto(0.0)
+            except tk.TclError:
+                pass
+            self._dl_view_top = 0.0
+        self._dl_virtual_items = list(visible)
+        self._dl_hidden = hidden
+        if not visible:
+            for url in list(self._dl_rows):
+                widgets = self._dl_rows.pop(url)
+                self._park_dl_row(widgets)
+                self._dl_row_pool[url] = widgets
+            try:
+                canvas.yview_moveto(0.0)
+            except tk.TclError:
+                pass
+            self._dl_view_top = 0.0
+            self._layout_dl_content(0)
+            self._sync_dl_footer(0, max(1, canvas.winfo_width()))
+            return
+        self._layout_dl_content(hidden)
+        self._sync_dl_footer(hidden, max(1, canvas.winfo_width()))
+        self._render_dl_viewport()
+
+    def _render_dl_viewport(self, update_existing: bool = True):
+        canvas = self._dl_canvas()
+        items = getattr(self, '_dl_virtual_items', None)
+        if (canvas is None or not items or
+                getattr(self, '_is_closing', False) or
+                getattr(self, '_rebuilding', False)):
             return
         try:
-            all_items = self._dlmgr.get_items()
-            items = self._filtered_download_items(all_items)
-            visible = _visible_window(items, MAX_VISIBLE_ROWS)
-            self._sync_dl_rows(visible)
-
-            if not items:
-                self._sync_dl_footer(0)
+            if not canvas.winfo_exists():
                 return
-
-            # This 20 ms callback only fills missing rows. The regular tick
-            # refreshes existing rows, including any worker progress changes.
-            more_to_build = self._build_visible_rows(visible, update_existing=False)
-            self._sync_dl_footer(len(items) - len(visible))
-            if more_to_build:
-                self._arm_dl_drain()
+            canvas_w = max(1, canvas.winfo_width())
+            canvas_h = max(1, canvas.winfo_height())
+            scale = self._dl_scale()
+            row_h = scale(DL_ROW_HEIGHT)
+            top_pad = scale(DL_ROW_TOP_PAD)
+            content_h = getattr(self, '_dl_content_h', 0) or canvas_h
+            max_top = max(0.0, content_h - canvas_h)
+            top = max(0.0, min(float(canvas.canvasy(0)), max_top))
+            if top != canvas.canvasy(0):
+                canvas.yview_moveto(1.0 if top >= max_top else top / max_top)
+            self._dl_view_top = top
+            scroll = self._dl_scroll
+            try:
+                canvas.coords(scroll._create_window_id, 0, top)
+            except (AttributeError, tk.TclError):
+                pass
+            first, last = _virtual_range(
+                top, canvas_h, row_h, len(items), top_pad, DL_ROW_OVERSCAN)
+            desired = {items[i].url: i for i in range(first, last)}
+            pool = self._dl_row_pool
+            for url in list(self._dl_rows):
+                if url not in desired:
+                    widgets = self._dl_rows.pop(url)
+                    self._park_dl_row(widgets)
+                    pool[url] = widgets
+            for index in range(first, last):
+                item = items[index]
+                widgets = self._dl_rows.get(item.url)
+                needs_update = update_existing
+                if widgets is None:
+                    same = pool.pop(item.url, None)
+                    if same is not None:
+                        widgets = same
+                        needs_update = True
+                    elif pool:
+                        widgets = pool.pop(next(iter(pool)))
+                        self._rebind_dl_row(widgets, item)
+                        needs_update = True
+                    else:
+                        try:
+                            widgets = self._build_dl_row(item)
+                        except Exception as e:
+                            print(f'[download row build failed] {item.url}: {e}',
+                                  flush=True)
+                            continue
+                        needs_update = False
+                    self._dl_rows[item.url] = widgets
+                if needs_update:
+                    self._update_dl_row(widgets, item)
+                self._place_dl_row(widgets, index, canvas_w, scale)
+            self._sync_dl_footer(getattr(self, '_dl_hidden', 0), canvas_w)
         except tk.TclError:
             pass
 
@@ -5584,7 +5754,7 @@ class ModernApp(ctk.CTk):
             all_items = self._dlmgr.get_items()
             items = self._filtered_download_items(all_items)
             visible = _visible_window(items, MAX_VISIBLE_ROWS)
-            self._sync_dl_rows(visible)
+            self._apply_dl_items(visible, len(items) - len(visible))
 
             # Toggle empty placeholder
             if not items:
@@ -5606,13 +5776,6 @@ class ModernApp(ctk.CTk):
                     except Exception:
                         pass
                     self._dl_empty_lbl = None
-
-                more_to_build = self._build_visible_rows(visible)
-                self._sync_dl_footer(len(items) - len(visible))
-                if more_to_build:
-                    self._arm_dl_drain()
-            if not items:
-                self._sync_dl_footer(0)
 
             # Update status bar
             a = self._dlmgr.active_count
@@ -6063,12 +6226,6 @@ class ModernApp(ctk.CTk):
                     f"{T('queue_save_failed')}: {exc}\n\n{T('close_without_save')}", parent=self):
                 return
         self._is_closing = True
-        if self._dl_drain_id:
-            try:
-                self.after_cancel(self._dl_drain_id)
-            except Exception:
-                pass
-            self._dl_drain_id = None
         try:
             self._thumb_executor.shutdown(wait=False, cancel_futures=True)
         except Exception:

@@ -168,9 +168,104 @@ def _download_row_recycle():
         root.destroy()
 
 
+def _download_virtual_scroll():
+    from types import MethodType, SimpleNamespace
+    from uav_downloader.apps import browse
+
+    root = ctk.CTk()
+    root.overrideredirect(True)
+    root.attributes("-alpha", 0)
+    root.geometry("900x600+4000+3000")
+    root.deiconify()
+    try:
+        scroll = browse.ScrollableFrame(root, fg_color=browse.BG_DARK,
+                                        corner_radius=0)
+        scroll.pack(fill="both", expand=True)
+        root.update()
+        clicked = []
+        app = SimpleNamespace(
+            _dl_scroll=scroll, _dl_rows={}, _dl_row_pool={},
+            _dl_virtual_items=[], _dl_hidden=0, _dl_reset_scroll=False,
+            _dl_layout_key=None, _dl_window_h=0, _dl_footer_lbl=None,
+            _dl_footer_sig=None, _dl_scroll_flush_id=None, _dl_sb_pending=None,
+            _build_gen=1, _is_closing=False, _rebuilding=False,
+            after_idle=root.after_idle, after=root.after,
+            after_cancel=root.after_cancel,
+            _dlmgr=SimpleNamespace(
+                remove_item=lambda url: clicked.append(('remove', url))),
+            _open_item_folder=lambda url: clicked.append(('folder', url)),
+            _handle_download_action=lambda url: clicked.append(('action', url)),
+            _export_partial=lambda url: clicked.append(('partial', url)),
+            _copy_job_diagnostics=lambda url: clicked.append(('copy', url)),
+            _load_download_thumb_async=lambda *args, **kwargs: None)
+        app._STATE_COLORS = browse.ModernApp._STATE_COLORS
+        app._STATE_BACKGROUNDS = browse.ModernApp._STATE_BACKGROUNDS
+        for name in ('_dl_scale', '_dl_canvas', '_bind_dl_scroll',
+                     '_on_dl_frame_configure', '_on_dl_viewport_configure',
+                     '_schedule_dl_flush',
+                     '_on_dl_scroll', '_flush_dl_scroll', '_park_dl_row',
+                     '_sync_dl_footer', '_layout_dl_content', '_rebind_dl_row',
+                     '_place_dl_row', '_apply_dl_items', '_render_dl_viewport',
+                     '_build_dl_row', '_update_dl_row'):
+            setattr(app, name, MethodType(getattr(browse.ModernApp, name), app))
+        built = []
+        orig_build = app._build_dl_row
+
+        def build_row(item):
+            built.append(item.url)
+            return orig_build(item)
+
+        app._build_dl_row = build_row
+        canvas = scroll._parent_canvas
+        canvas.configure(yscrollcommand=app._on_dl_scroll)
+        canvas.bind('<Configure>', app._on_dl_viewport_configure, add='+')
+        scroll.bind('<Configure>', app._on_dl_frame_configure)
+        items = [browse.DownloadItem(
+            f'https://missav.ai/en/mdhk-{i:04d}/', f'Title {i}',
+            '未完成' if i == 119 else '已下載', 'downloads', job_id=f'job-{i}')
+            for i in range(120)]
+        browse.ModernApp._apply_dl_items(app, items, 0)
+        root.update()
+        assert 0 < len(app._dl_rows) < 15
+        assert len(built) <= 12
+        mounted = sorted(app._dl_rows.values(),
+                         key=lambda widget: widget['row'].winfo_y())
+        assert mounted[0]['bound_url'] == items[0].url
+        assert mounted[0]['row'].winfo_width() > 300
+
+        # Scrolling a long virtual list only swaps the rows in the viewport.
+        canvas.yview_moveto(1.0)
+        root.update()
+        root.update_idletasks()
+        mounted = sorted(app._dl_rows.values(),
+                         key=lambda widget: widget['row'].winfo_y())
+        assert mounted[-1]['bound_url'] == items[-1].url
+        assert len(app._dl_rows) < 15
+        assert len(built) <= 12
+
+        # A recycled tail row must act on the job currently shown in it.
+        last = mounted[-1]
+        assert last['retry_visible']
+        last['retry_btn'].invoke()
+        assert clicked[-1] == ('action', items[-1].url)
+
+        # Jumping back to the top renders the head rows again with the same
+        # bounded set of widgets.
+        canvas.yview_moveto(0.0)
+        root.update()
+        mounted = sorted(app._dl_rows.values(),
+                         key=lambda widget: widget['row'].winfo_y())
+        assert mounted[0]['bound_url'] == items[0].url
+        assert len(app._dl_rows) < 15
+        assert len(built) <= 12
+    finally:
+        root.destroy()
+
+
 _SCENARIOS = {"browse_geometry": _browse_geometry, "submit_controls": _submit_controls,
               "watcher_log_scroll": _watcher_log_scroll,
-              "download_row_recycle": _download_row_recycle}
+              "download_row_recycle": _download_row_recycle,
+              "download_virtual_scroll": _download_virtual_scroll}
 
 
 @pytest.mark.parametrize("scenario", _SCENARIOS)
