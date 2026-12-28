@@ -117,8 +117,60 @@ def _watcher_log_scroll():
         root.destroy()
 
 
+def _download_row_recycle():
+    from types import SimpleNamespace
+    from uav_downloader.apps import browse
+
+    root = ctk.CTk()
+    root.withdraw()
+    try:
+        scroll = ctk.CTkFrame(root)
+        clicked = []
+        app = SimpleNamespace(
+            _dl_scroll=scroll, _build_gen=1, _is_closing=False,
+            _dlmgr=SimpleNamespace(remove_item=lambda url: clicked.append(('remove', url))),
+            _open_item_folder=lambda url: clicked.append(('folder', url)),
+            _handle_download_action=lambda url: clicked.append(('action', url)),
+            _export_partial=lambda url: clicked.append(('partial', url)),
+            _copy_job_diagnostics=lambda url: clicked.append(('copy', url)),
+            _load_download_thumb_async=lambda *args, **kwargs: None)
+        app._build_dl_row = browse.ModernApp._build_dl_row.__get__(app)
+        app._update_dl_row = browse.ModernApp._update_dl_row.__get__(app)
+        app._rebind_dl_row = browse.ModernApp._rebind_dl_row.__get__(app)
+        app._STATE_COLORS = browse.ModernApp._STATE_COLORS
+        app._STATE_BACKGROUNDS = browse.ModernApp._STATE_BACKGROUNDS
+        old = browse.DownloadItem('https://missav.ai/en/mdhk-0001/', 'Old title',
+                                  '未完成', 'downloads', job_id='job-old')
+        new = browse.DownloadItem('https://missav.ai/en/mdhk-0002/', 'New title',
+                                  '已暫停', 'downloads', job_id='job-new')
+        widgets = app._build_dl_row(old)
+        widgets['row'].pack(fill='x', padx=16, pady=7)
+        root.update_idletasks()
+        widgets['retry_btn'].invoke()
+        assert clicked[-1] == ('action', old.url)
+        assert widgets['name_lbl'].cget('text') == 'Old title'
+
+        # The same widget handles must act on the new job after recycling.
+        app._rebind_dl_row(widgets, new)
+        app._update_dl_row(widgets, new)
+        root.update_idletasks()
+        assert widgets['bound_url'] == new.url and widgets['last_state'] == '已暫停'
+        assert widgets['name_lbl'].cget('text') == 'New title'
+        widgets['retry_btn'].invoke()
+        assert clicked[-1] == ('action', new.url)
+        widgets['_before_remove'].invoke()
+        assert clicked[-1] == ('remove', new.url)
+        widgets['partial_btn'].invoke()
+        assert clicked[-1] == ('partial', new.url)
+        widgets['folder_btn'].invoke()
+        assert clicked[-1] == ('folder', new.url)
+    finally:
+        root.destroy()
+
+
 _SCENARIOS = {"browse_geometry": _browse_geometry, "submit_controls": _submit_controls,
-              "watcher_log_scroll": _watcher_log_scroll}
+              "watcher_log_scroll": _watcher_log_scroll,
+              "download_row_recycle": _download_row_recycle}
 
 
 @pytest.mark.parametrize("scenario", _SCENARIOS)

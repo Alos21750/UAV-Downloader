@@ -1627,6 +1627,11 @@ class ModernApp(ctk.CTk):
         self._browse_empty_message = ''
         self._card_widgets: dict = {}  # url -> {card, sel_btn}
         self._dl_rows: dict = {}   # url -> {row, state_lbl, name_lbl, pb, pct, spd, remove}
+        # Hidden rows kept for reuse (bound URL -> widgets). Building or
+        # destroying one row costs ~20 ms in CustomTkinter, so filter and
+        # search changes hide rows here instead of destroying them.
+        self._dl_row_pool: dict = {}
+        self._dl_reorder = False
         self._dl_filter = 'all'
         self._dl_query = ''
         self._dl_search_timer = None
@@ -2266,6 +2271,8 @@ class ModernApp(ctk.CTk):
 
             self._card_widgets = {}
             self._dl_rows = {}
+            self._dl_row_pool = {}
+            self._dl_reorder = False
             self._dl_footer_lbl = None
             self._dl_drain_id = None
             self._dl_gen += 1
@@ -5078,12 +5085,7 @@ class ModernApp(ctk.CTk):
         if self._is_closing or self._rebuilding:
             return
         self._dl_gen += 1
-        for widgets in self._dl_rows.values():
-            try:
-                widgets['row'].destroy()
-            except Exception:
-                pass
-        self._dl_rows.clear()
+        self._dl_reorder = True
         self._refresh_downloads(schedule=False)
 
     def _filtered_download_items(self, items):
@@ -5397,13 +5399,11 @@ class ModernApp(ctk.CTk):
                 self._dl_footer_lbl = ctk.CTkLabel(
                     self._dl_scroll, text=text, text_color=TEXT_DIM,
                     font=(ui_font(), 11))
-            else:
+                self._dl_footer_lbl.pack(fill='x', padx=12, pady=(4, 16))
+            elif self._dl_footer_lbl.cget('text') != text:
+                # Rows are always inserted before this label, so changing its
+                # text must not re-pack it (that would relayout every tick).
                 self._dl_footer_lbl.configure(text=text)
-            try:
-                self._dl_footer_lbl.pack_forget()
-            except Exception:
-                pass
-            self._dl_footer_lbl.pack(fill='x', padx=12, pady=(4, 16))
         elif self._dl_footer_lbl is not None:
             try:
                 self._dl_footer_lbl.destroy()
@@ -5411,24 +5411,127 @@ class ModernApp(ctk.CTk):
                 pass
             self._dl_footer_lbl = None
 
+    def _sync_dl_rows(self, visible: list[DownloadItem]):
+        """Park rows outside the visible window instead of destroying them.
+
+        A row costs ~20 ms to build and about as much to destroy, while hiding
+        or showing one is far cheaper. Rows keep their bound URL so returning
+        to a previous filter reuses them without a rebuild.
+        """
+        visible_set = {item.url for item in visible}
+        for url in list(self._dl_rows):
+            if url in visible_set:
+                continue
+            widgets = self._dl_rows.pop(url)
+            try:
+                widgets['row'].pack_forget()
+            except tk.TclError:
+                continue
+            self._dl_row_pool[url] = widgets
+        if not self._dl_reorder:
+            return
+        self._dl_reorder = False
+        # After an explicit filter/search change, re-place the rows that stay
+        # visible in list order so restored rows can be inserted at their own
+        # positions instead of always landing at the end.
+        kept = [url for url in (item.url for item in visible)
+                if url in self._dl_rows]
+        for url in kept:
+            try:
+                self._dl_rows[url]['row'].pack_forget()
+            except tk.TclError:
+                pass
+        anchor = self._dl_pack_anchor()
+        for url in kept:
+            row = self._dl_rows[url]['row']
+            try:
+                if anchor is not None:
+                    row.pack(before=anchor, fill='x', padx=16, pady=7)
+                else:
+                    row.pack(fill='x', padx=16, pady=7)
+            except tk.TclError:
+                pass
+
+    def _dl_pack_anchor(self):
+        """The footer hint is kept last; rows are inserted before it."""
+        footer = getattr(self, '_dl_footer_lbl', None)
+        if footer is not None:
+            try:
+                if footer.winfo_manager() == 'pack':
+                    return footer
+            except tk.TclError:
+                pass
+        return None
+
+    def _rebind_dl_row(self, widgets: dict, item: DownloadItem):
+        """Point a pooled row at another URL and drop every cached field."""
+        widgets['bound_url'] = item.url
+        for key in ('last_state', 'last_name', 'last_detail', 'last_speed',
+                    'last_retry_action', 'last_thumbnail'):
+            widgets[key] = None
+        widgets['last_progress'] = -1
+        label = widgets.get('thumb_lbl')
+        if label is not None:
+            try:
+                label.configure(image=None, text='')
+            except Exception:
+                pass
+            try:
+                label._ctk_img_ref = None
+            except Exception:
+                pass
+
+    def _next_packed_row(self, visible: list[DownloadItem], index: int):
+        for later in visible[index + 1:]:
+            widgets = self._dl_rows.get(later.url)
+            if widgets is not None and widgets.get('row') is not None:
+                return widgets['row']
+        return self._dl_pack_anchor()
+
     def _build_visible_rows(self, visible: list[DownloadItem], *,
                             update_existing: bool = True) -> bool:
         built = 0
         more_to_build = False
-        for item in visible:
+        pool = getattr(self, '_dl_row_pool', None)
+        for index, item in enumerate(visible):
             widgets = self._dl_rows.get(item.url)
             if widgets is not None:
                 if update_existing:
                     self._update_dl_row(widgets, item)
                 continue
-            if built >= ROW_BUILD_BUDGET:
+            # A pooled row already bound to this URL only needs to be packed
+            # again; that is cheap and can be done for the whole list in one
+            # callback, which saves a full Tk layout pass per batch.
+            same_url = pool.get(item.url) if isinstance(pool, dict) else None
+            if same_url is None and built >= ROW_BUILD_BUDGET:
                 more_to_build = True
                 continue
             try:
-                self._dl_rows[item.url] = self._build_dl_row(item)
-                built += 1
+                if same_url is not None:
+                    widgets = pool.pop(item.url)
+                    self._update_dl_row(widgets, item)
+                elif isinstance(pool, dict) and pool:
+                    widgets = pool.pop(next(iter(pool)))
+                    self._rebind_dl_row(widgets, item)
+                    self._update_dl_row(widgets, item)
+                else:
+                    widgets = self._build_dl_row(item)
+                self._dl_rows[item.url] = widgets
             except Exception as e:
                 print(f'[download row build failed] {item.url}: {e}', flush=True)
+                continue
+            if same_url is None:
+                built += 1
+            row = widgets.get('row')
+            if row is not None:
+                next_row = self._next_packed_row(visible, index)
+                try:
+                    if next_row is not None:
+                        row.pack(before=next_row, fill='x', padx=16, pady=7)
+                    else:
+                        row.pack(fill='x', padx=16, pady=7)
+                except tk.TclError:
+                    pass
         return more_to_build
 
     def _arm_dl_drain(self):
@@ -5451,15 +5554,7 @@ class ModernApp(ctk.CTk):
             all_items = self._dlmgr.get_items()
             items = self._filtered_download_items(all_items)
             visible = _visible_window(items, MAX_VISIBLE_ROWS)
-            visible_set = {i.url for i in visible}
-
-            for url in list(self._dl_rows.keys()):
-                if url not in visible_set:
-                    widgets = self._dl_rows.pop(url)
-                    try:
-                        widgets['row'].destroy()
-                    except Exception:
-                        pass
+            self._sync_dl_rows(visible)
 
             if not items:
                 self._sync_dl_footer(0)
@@ -5489,16 +5584,7 @@ class ModernApp(ctk.CTk):
             all_items = self._dlmgr.get_items()
             items = self._filtered_download_items(all_items)
             visible = _visible_window(items, MAX_VISIBLE_ROWS)
-            visible_set = {i.url for i in visible}
-
-            # Remove rows outside the bounded visible window.
-            for url in list(self._dl_rows.keys()):
-                if url not in visible_set:
-                    widgets = self._dl_rows.pop(url)
-                    try:
-                        widgets['row'].destroy()
-                    except Exception:
-                        pass
+            self._sync_dl_rows(visible)
 
             # Toggle empty placeholder
             if not items:
@@ -5587,14 +5673,19 @@ class ModernApp(ctk.CTk):
             self._status_lbl.configure(text=f"{T('queue_save_failed')}: {exc}")
 
     def _build_dl_row(self, item: DownloadItem) -> dict:
-        """Build one download row once; return widget handles for in-place updates."""
+        """Build one download row once; return widget handles for in-place updates.
+
+        The caller packs the row at its visible position. Button callbacks read
+        ``widgets['bound_url']`` at click time because a hidden row can be
+        reused for another URL.
+        """
         color = self._STATE_COLORS.get(item.state, TEXT_SEC)
         row = None
+        widgets = {'bound_url': item.url}
         try:
             row = ctk.CTkFrame(
                 self._dl_scroll, fg_color=BG_CARD, corner_radius=CARD_RADIUS,
                 border_width=1, border_color=BORDER_CARD, height=76)
-            row.pack(fill='x', padx=16, pady=7)
             row.pack_propagate(False)
 
             state_holder = ctk.CTkFrame(
@@ -5625,7 +5716,7 @@ class ModernApp(ctk.CTk):
                 fg_color='transparent', border_width=1, border_color=BORDER_HOVER,
                 hover_color=BG_CARD_HOVER,
                 text_color=TEXT_DIM, font=('Consolas', 12),
-                command=lambda u=item.url: self._dlmgr.remove_item(u))
+                command=lambda: self._dlmgr.remove_item(widgets['bound_url']))
             remove_btn.pack(side='right', padx=(6, 14))
 
             folder_btn = ctk.CTkButton(
@@ -5634,7 +5725,7 @@ class ModernApp(ctk.CTk):
                 fg_color='transparent', border_width=1,
                 border_color=BORDER_HOVER, hover_color=BG_CARD_HOVER,
                 text_color=TEXT_SEC, font=('Consolas', 11),
-                command=lambda u=item.url: self._open_item_folder(u))
+                command=lambda: self._open_item_folder(widgets['bound_url']))
             folder_btn.pack(side='right', padx=(2, 0))
 
             retry_btn = ctk.CTkButton(
@@ -5643,13 +5734,13 @@ class ModernApp(ctk.CTk):
                 fg_color='transparent', border_width=1, border_color=BORDER_HOVER,
                 hover_color=BG_CARD_HOVER,
                 text_color=ACCENT, font=(ui_font(), 12, 'bold'),
-                command=lambda u=item.url: self._handle_download_action(u))
+                command=lambda: self._handle_download_action(widgets['bound_url']))
 
             partial_btn = ctk.CTkButton(
                 row, text=T('partial_export'), width=92, height=32,
                 corner_radius=CONTROL_RADIUS, fg_color='transparent', border_width=1,
                 border_color=BORDER_HOVER, hover_color=BG_CARD_HOVER, text_color=TEXT_SEC,
-                command=lambda u=item.url: self._export_partial(u))
+                command=lambda: self._export_partial(widgets['bound_url']))
 
             metrics = ctk.CTkFrame(row, fg_color='transparent')
             metrics.pack(side='right', padx=(6, 2))
@@ -5679,9 +5770,9 @@ class ModernApp(ctk.CTk):
             detail_lbl.pack(fill='x', anchor='w', pady=(3, 0))
             detail_lbl.bind(
                 '<Button-1>',
-                lambda _event, u=item.url: self._copy_job_diagnostics(u))
+                lambda _event: self._copy_job_diagnostics(widgets['bound_url']))
 
-            widgets = {
+            widgets.update({
                 'row': row, 'state_holder': state_holder,
                 'state_lbl': state_lbl, 'name_lbl': name_lbl,
                 'detail_lbl': detail_lbl, 'metrics': metrics,
@@ -5695,7 +5786,7 @@ class ModernApp(ctk.CTk):
                 'last_state': None, 'last_name': None, 'last_detail': None,
                 'last_progress': -1, 'last_speed': None,
                 'last_thumbnail': None,
-            }
+            })
             self._update_dl_row(widgets, item)
             return widgets
         except Exception:
@@ -5712,7 +5803,7 @@ class ModernApp(ctk.CTk):
             w['last_thumbnail'] = item.thumbnail
             self._load_download_thumb_async(
                 item.thumbnail, w['thumb_lbl'], self._build_gen,
-                item.site)
+                item.site, owner=w, bound_url=item.url)
         # State text + color
         if w['last_state'] != item.state:
             color = self._STATE_COLORS.get(item.state, TEXT_SEC)
@@ -5842,7 +5933,8 @@ class ModernApp(ctk.CTk):
                 w['last_speed'] = None
 
     def _load_download_thumb_async(
-            self, url: str, label, build_gen: int, site_key: str = ''):
+            self, url: str, label, build_gen: int, site_key: str = '',
+            owner: dict | None = None, bound_url: str = ''):
         def _worker():
             image = _fetch_thumbnail(url, site_key)
             if image is None:
@@ -5850,6 +5942,10 @@ class ModernApp(ctk.CTk):
 
             def _apply():
                 if self._is_closing or build_gen != self._build_gen:
+                    return
+                # The row may have been hidden and reused for another job
+                # while this thumbnail was still downloading.
+                if owner is not None and owner.get('bound_url') != bound_url:
                     return
                 try:
                     if not label.winfo_exists():

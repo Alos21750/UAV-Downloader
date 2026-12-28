@@ -1,7 +1,7 @@
 from collections import deque
 from random import Random
 from threading import Lock
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import Mock
 from tkinter import TclError
 
@@ -91,3 +91,128 @@ def test_unchanged_watcher_progress_skips_redraw_but_polls_and_rebuilds():
     app._build_gen = 3
     refresh(app, 3)
     assert app._prog_bar.set.call_count == 3
+
+
+class _FakeRow:
+    def __init__(self):
+        self.calls = []
+        self.manager = ''
+
+    def pack(self, **kwargs):
+        self.calls.append(kwargs)
+        self.manager = 'pack'
+
+    def pack_forget(self):
+        self.calls.append('forget')
+        self.manager = ''
+
+    def winfo_manager(self):
+        return self.manager
+
+    def destroy(self):
+        raise AssertionError('download rows must be parked, not destroyed')
+
+
+def _row_test_app(updated):
+    app = SimpleNamespace(
+        _dl_rows={}, _dl_row_pool={}, _dl_reorder=False,
+        _dl_footer_lbl=None, _build_gen=1, _is_closing=False)
+    built = []
+
+    def build(item):
+        built.append(item.url)
+        return {
+            'row': _FakeRow(), 'bound_url': item.url, 'thumb_lbl': Mock(),
+            'last_state': 'x', 'last_name': 'x', 'last_detail': 'x',
+            'last_speed': 'x', 'last_retry_action': 'pause',
+            'last_thumbnail': 'x', 'last_progress': 50,
+        }
+
+    app._build_dl_row = build
+    app._update_dl_row = lambda widget, item: updated.append(
+        (widget['bound_url'], item.url))
+    app._rebind_dl_row = MethodType(browse.ModernApp._rebind_dl_row, app)
+    app._next_packed_row = MethodType(browse.ModernApp._next_packed_row, app)
+    app._dl_pack_anchor = MethodType(browse.ModernApp._dl_pack_anchor, app)
+    app.built = built
+    return app
+
+
+def test_filter_change_parks_rows_and_reuses_them_in_order():
+    items = [SimpleNamespace(url=f'https://missav.ai/en/mdhk-000{i}/')
+             for i in range(4)]
+    updated = []
+    app = _row_test_app(updated)
+    browse.ModernApp._sync_dl_rows(app, items[:3])
+    while browse.ModernApp._build_visible_rows(app, items[:3]):
+        pass
+    assert app.built == [item.url for item in items[:3]]
+    rows = {url: widget['row'] for url, widget in app._dl_rows.items()}
+
+    # Filtering out A and B hides them into the pool instead of destroying.
+    app._dl_reorder = True
+    browse.ModernApp._sync_dl_rows(app, items[2:3])
+    assert set(app._dl_rows) == {items[2].url}
+    assert set(app._dl_row_pool) == {items[0].url, items[1].url}
+    assert rows[items[0].url].calls.count('forget') == 1
+    assert rows[items[2].url].calls.count('forget') == 1
+    assert rows[items[2].url].winfo_manager() == 'pack'
+
+    # Restoring the full list reuses the parked widgets, in visible order.
+    app._dl_reorder = True
+    browse.ModernApp._sync_dl_rows(app, items)
+    assert not browse.ModernApp._build_visible_rows(app, items)
+    assert app.built == [item.url for item in items]
+    assert app._dl_rows[items[0].url]['row'] is rows[items[0].url]
+    assert app._dl_rows[items[1].url]['row'] is rows[items[1].url]
+    assert rows[items[0].url].calls[-1]['before'] is rows[items[2].url]
+    assert rows[items[1].url].calls[-1]['before'] is rows[items[2].url]
+
+
+def test_rebound_pooled_row_clears_caches_before_showing_new_url():
+    old = SimpleNamespace(url='https://missav.ai/en/old-0001/')
+    new = SimpleNamespace(url='https://missav.ai/en/new-0002/')
+    updated = []
+    app = _row_test_app(updated)
+    browse.ModernApp._sync_dl_rows(app, [old])
+    assert not browse.ModernApp._build_visible_rows(app, [old])
+    widget = app._dl_rows[old.url]
+    browse.ModernApp._sync_dl_rows(app, [])
+    assert app._dl_row_pool[old.url] is widget
+
+    assert not browse.ModernApp._build_visible_rows(app, [new])
+    rebound = app._dl_rows[new.url]
+    assert rebound is widget
+    assert rebound['bound_url'] == new.url
+    assert rebound['last_state'] is None and rebound['last_name'] is None
+    assert rebound['last_detail'] is None and rebound['last_thumbnail'] is None
+    assert rebound['last_progress'] == -1
+    rebound['thumb_lbl'].configure.assert_called_once_with(image=None, text='')
+    assert updated[-1] == (new.url, new.url)
+
+
+def test_late_thumbnail_is_not_applied_to_a_rebound_row(monkeypatch):
+    from types import MethodType
+    callbacks = []
+    image = object()
+    monkeypatch.setattr(browse, '_fetch_thumbnail', lambda url, site: image)
+    monkeypatch.setattr(browse.ctk, 'CTkImage', lambda **kwargs: 'ctk-image')
+    app = SimpleNamespace(
+        _is_closing=False, _build_gen=1,
+        _ui=lambda fn, gen=None: callbacks.append(fn),
+        _thumb_executor=SimpleNamespace(submit=lambda fn: fn()))
+    row = {'bound_url': 'https://missav.ai/en/new-0002/'}
+    label = Mock()
+    label.winfo_exists.return_value = True
+    load = MethodType(browse.ModernApp._load_download_thumb_async, app)
+    load('https://missav.ai/en/old-0001-thumb.jpg', label, 1, 'MissAV',
+         owner=row, bound_url='https://missav.ai/en/old-0001/')
+    assert len(callbacks) == 1
+    callbacks[0]()
+    label.configure.assert_not_called()
+
+    row['bound_url'] = 'https://missav.ai/en/old-0001/'
+    load('https://missav.ai/en/old-0001-thumb.jpg', label, 1, 'MissAV',
+         owner=row, bound_url='https://missav.ai/en/old-0001/')
+    callbacks[-1]()
+    label.configure.assert_called_once_with(image='ctk-image', text='')
