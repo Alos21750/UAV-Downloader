@@ -117,8 +117,56 @@ def _watcher_log_scroll():
         root.destroy()
 
 
+def _scrollbar_drag_coalescing():
+    import time
+    from uav_downloader.apps import browse
+
+    root = ctk.CTk()
+    root.overrideredirect(True)
+    root.attributes("-alpha", 0)
+    root.geometry("700x480+4000+3000")
+    root.deiconify()
+    try:
+        scroll = browse.ScrollableFrame(root, width=500, height=300)
+        scroll.pack(fill="both", expand=True)
+        for i in range(80):
+            ctk.CTkLabel(scroll, text=f"row {i}").pack(fill="x", pady=6)
+        root.update()
+        canvas = scroll._parent_canvas
+        inner = scroll._scrollbar._canvas
+        bw, bh = inner.winfo_width(), inner.winfo_height()
+        assert canvas.yview()[1] < 1.0
+
+        # Drag the scrollbar thumb quickly: the thumb moves, but content
+        # scrolling waits for a short pause instead of moving on every motion.
+        inner.event_generate('<Button-1>', x=bw // 2, y=10)
+        root.update()
+        for y in range(20, int(bh * 0.45), 20):
+            inner.event_generate('<B1-Motion>', x=bw // 2, y=y)
+        assert canvas.yview()[0] == 0.0
+
+        # Once the drag pauses, the pending position is applied while the
+        # button is still held.
+        deadline = time.monotonic() + 0.30
+        while time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.01)
+        assert canvas.yview()[0] > 0.05
+
+        # Releasing applies the latest drag position immediately.
+        for y in range(int(bh * 0.45), int(bh * 0.85), 20):
+            inner.event_generate('<B1-Motion>', x=bw // 2, y=y)
+        inner.event_generate('<ButtonRelease-1>', x=bw // 2, y=int(bh * 0.85))
+        root.update()
+        root.update_idletasks()
+        assert canvas.yview()[0] > 0.45
+    finally:
+        root.destroy()
+
+
 _SCENARIOS = {"browse_geometry": _browse_geometry, "submit_controls": _submit_controls,
-              "watcher_log_scroll": _watcher_log_scroll}
+              "watcher_log_scroll": _watcher_log_scroll,
+              "scrollbar_drag_coalescing": _scrollbar_drag_coalescing}
 
 
 @pytest.mark.parametrize("scenario", _SCENARIOS)
