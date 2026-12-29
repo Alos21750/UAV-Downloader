@@ -97,7 +97,7 @@ def _treeview_list():
 
     # Appearance mode changes re-theme the native Treeview, headings,
     # scrollbar and labels instead of leaving a dark block in light mode.
-    from uav_downloader.ui.theme import BG_DARK, BG_SECTION, color_for_mode
+    from uav_downloader.ui.theme import BG_CARD_HOVER, BG_DARK, BG_SECTION, color_for_mode
     original = ctk.get_appearance_mode()
     try:
         for target, mode in (("Light", "light"), ("Dark", "dark")):
@@ -111,6 +111,9 @@ def _treeview_list():
             assert view._empty.cget('bg') == color_for_mode(BG_DARK, mode)
             assert style.lookup('DL.Treeview', 'background') == color_for_mode(BG_DARK, mode)
             assert style.lookup('DL.Treeview.Heading', 'background') == color_for_mode(BG_SECTION, mode)
+            hover = [v for state, v in style.map('DL.Treeview.Heading', 'background')
+                     if 'active' in str(state) or 'pressed' in str(state)]
+            assert hover and all(v == color_for_mode(BG_CARD_HOVER, mode) for v in hover), hover
     finally:
         ctk.set_appearance_mode(original.lower())
         root.update_idletasks()

@@ -21,8 +21,8 @@ from PIL import Image, ImageTk
 from uav_downloader.i18n.locales import T
 from uav_downloader.ui.settings_view import _px, px_font
 from uav_downloader.ui.theme import (
-    ACCENT_DIM, BORDER, BG_DARK, BG_SECTION, TEXT_DIM, TEXT_PRI, TEXT_SEC,
-    color_for_mode,
+    ACCENT_DIM, BORDER, BG_CARD_HOVER, BG_DARK, BG_SECTION, TEXT_DIM, TEXT_PRI,
+    TEXT_SEC, color_for_mode,
 )
 
 try:  # CustomTkinter >= 5
@@ -149,6 +149,17 @@ class DownloadListView(tk.Frame):
             foreground=color_for_mode(TEXT_SEC, mode),
             font=px_font(self, 11, bold=True), relief='flat', borderwidth=0,
             padding=(_px(self, 8), _px(self, 6)))
+        # The clam theme maps heading hover/press to a light default colour;
+        # keep the header on the same palette as the rest of the list.
+        heading_hover = color_for_mode(BG_CARD_HOVER, mode)
+        style.map(
+            'DL.Treeview.Heading',
+            background=[('active', heading_hover), ('pressed', heading_hover)],
+            foreground=[('active', color_for_mode(TEXT_PRI, mode)),
+                        ('pressed', color_for_mode(TEXT_PRI, mode))],
+            lightcolor=[('active', heading_hover), ('pressed', heading_hover)],
+            darkcolor=[('active', heading_hover), ('pressed', heading_hover)],
+            relief=[('active', 'flat'), ('pressed', 'flat')])
         style.map(
             'DL.Treeview',
             background=[('selected', color_for_mode(ACCENT_DIM, mode))],
