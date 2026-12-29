@@ -18,33 +18,24 @@ from __future__ import annotations
 import math
 import sys
 import tkinter as tk
-
-import customtkinter as ctk
+import tkinter.font as tkfont
 
 from uav_downloader.i18n.locales import ui_font
-from uav_downloader.ui.bandwidth import parse_bandwidth
+from uav_downloader.ui.appearance import (
+    AppearanceModeTracker, get_appearance_mode, widget_scaling,
+)
 from uav_downloader.ui.theme import (
     ACCENT, ACCENT_DIM, ACCENT_HOVER, BG_CARD, BG_CARD_HOVER, BG_DARK,
     BG_INPUT, BORDER, BORDER_CARD, BORDER_HOVER, ERROR_C, TEXT_DIM, TEXT_PRI, TEXT_SEC,
     WHITE, color_for_mode,
 )
 
-try:  # CustomTkinter >= 5
-    from customtkinter.windows.widgets.appearance_mode.appearance_mode_tracker import (
-        AppearanceModeTracker,
-    )
-except Exception:  # pragma: no cover - very old / restructured CTk
-    AppearanceModeTracker = None
-
 _MISSING = object()
 
 
 # ── theme helpers ────────────────────────────────────────────────────
 def _mode() -> str:
-    try:
-        return 'light' if ctk.get_appearance_mode() == 'Light' else 'dark'
-    except Exception:
-        return 'dark'
+    return 'light' if get_appearance_mode() == 'Light' else 'dark'
 
 
 def resolve(token, mode=None):
@@ -53,13 +44,7 @@ def resolve(token, mode=None):
 
 
 def _scale(widget) -> float:
-    try:
-        value = float(ctk.ScalingTracker.get_widget_scaling(widget))
-        if value > 0:
-            return value
-    except Exception:
-        pass
-    return 1.0
+    return widget_scaling(widget)
 
 
 def _px(widget, value) -> int:
@@ -136,6 +121,23 @@ class FlatFrame(tk.Frame):
     def apply_theme(self):
         tk.Frame.configure(self, bg=resolve(self._bg_token))
 
+    def configure(self, cnf=None, **kw):
+        token = kw.pop('bg_token', _MISSING)
+        if token is not _MISSING:
+            self._bg_token = token
+        if cnf is None and not kw:
+            if token is not _MISSING:
+                self.apply_theme()
+                return None
+            return tk.Frame.configure(self)
+        res = (tk.Frame.configure(self, cnf, **kw) if cnf is not None
+               else tk.Frame.configure(self, **kw))
+        if token is not _MISSING:
+            self.apply_theme()
+        return res
+
+    config = configure
+
 
 class Card(FlatFrame):
     def __init__(self, master, *, bg_token=BG_CARD, border_token=BORDER_CARD):
@@ -161,7 +163,8 @@ class FlatEntry(tk.Entry):
 
     def __init__(self, master, *, var=None, bg_token=BG_INPUT,
                  fg_token=TEXT_PRI, border_token=BORDER, size=13,
-                 justify='left', placeholder='', bordered=True, width=None):
+                 justify='left', placeholder='', bordered=True, width=None,
+                 **kw):
         self._bg_token = bg_token
         self._fg_token = fg_token
         self._border_token = border_token
@@ -176,6 +179,7 @@ class FlatEntry(tk.Entry):
         opts = {'textvariable': var} if var is not None else {}
         if width is not None:
             opts['width'] = int(width)
+        opts.update(kw)
         super().__init__(master, justify=justify, relief='flat', bd=0,
                          highlightthickness=1 if bordered else 0,
                          font=px_font(master, size), **opts)
@@ -388,6 +392,9 @@ class CanvasButton(tk.Canvas):
             self.apply_theme()
 
     def _on_click(self, _event=None):
+        self.invoke()
+
+    def invoke(self):
         if self._state != 'disabled' and self._command is not None:
             self._command()
 
@@ -614,6 +621,104 @@ class FlatSwitch(tk.Canvas):
         super().destroy()
 
 
+class FlatCheckbutton(tk.Canvas):
+    """Native checkbox with a rounded indicator and localized label text."""
+
+    def __init__(self, master, *, text='', variable, command=None,
+                 bg_token=BG_CARD, text_color=TEXT_SEC, size=11, bold=False,
+                 box=17, height=26, width=None):
+        self._var = variable
+        self._command = command
+        self._bg_token = bg_token
+        self._text_color_token = text_color
+        self._font_size = size
+        self._bold = bold
+        self._text = text
+        self._box = _px(master, box)
+        self._ch = _px(master, height)
+        self._font = tkfont.Font(root=master, family=ui_font(),
+                                 size=-_px(master, size),
+                                 weight='bold' if bold else 'normal')
+        if width is not None:
+            self._cw = _px(master, width)
+        else:
+            gap = _px(master, 7) if text else 0
+            self._cw = max(self._box + gap + self._font.measure(text), self._ch)
+        self._trace = None
+        super().__init__(master, width=self._cw, height=self._ch,
+                         highlightthickness=0, bd=0, cursor='hand2')
+        self.bind('<Button-1>', self._toggle)
+        if variable is not None:
+            try:
+                self._trace = variable.trace_add('write', self._on_var_write)
+            except Exception:
+                self._trace = None
+        self.apply_theme()
+
+    def _on_var_write(self, *_args):
+        try:
+            self.apply_theme()
+        except tk.TclError:
+            pass
+
+    def _toggle(self, _event=None):
+        try:
+            current = bool(self._var.get())
+            self._var.set(not current)
+        except tk.TclError:
+            return
+        if self._command is not None:
+            try:
+                self._command()
+            except tk.TclError:
+                pass
+
+    def apply_theme(self):
+        mode = _mode()
+        try:
+            tk.Canvas.configure(self, bg=resolve(self._bg_token, mode))
+            self.delete('all')
+            w, h, b = self._cw, self._ch, self._box
+            x0 = 1 if self._text else max(1, (w - b) // 2)
+            y0 = max(0, (h - b) // 2)
+            checked = bool(self._var.get())
+            if checked:
+                fill = resolve(ACCENT, mode)
+                outline = fill
+            else:
+                fill = resolve(BG_INPUT, mode)
+                outline = resolve(BORDER_HOVER, mode)
+            radius = _px(self, 4)
+            self.create_polygon(
+                _round_rect_points(x0, y0, x0 + b, y0 + b, radius),
+                fill=fill, outline=outline, width=1)
+            if checked:
+                check = resolve(WHITE, mode)
+                lw = max(2, _px(self, 2))
+                self.create_line(
+                    x0 + b * 0.24, y0 + b * 0.52,
+                    x0 + b * 0.43, y0 + b * 0.72,
+                    x0 + b * 0.77, y0 + b * 0.30,
+                    fill=check, width=lw, capstyle='round', joinstyle='round')
+            if self._text:
+                self.create_text(
+                    x0 + b + _px(self, 7), h / 2.0,
+                    text=self._text, anchor='w',
+                    fill=resolve(self._text_color_token, mode),
+                    font=px_font(self, self._font_size, self._bold))
+        except tk.TclError:
+            pass
+
+    def destroy(self):
+        if self._trace is not None and self._var is not None:
+            try:
+                self._var.trace_remove('write', self._trace)
+            except Exception:
+                pass
+            self._trace = None
+        super().destroy()
+
+
 class SlimScrollbar(tk.Canvas):
     """Thin rounded scrollbar; hidden when content fits."""
 
@@ -722,6 +827,172 @@ class SlimScrollbar(tk.Canvas):
             pass
 
 
+class NativeScrollArea(tk.Frame):
+    """Canvas + plain Frame scroller with a thin auto-hiding scrollbar."""
+
+    def __init__(self, master, *, bg_token=BG_DARK, width=None,
+                 scrollbar_padx=(0, 4), scrollbar_pady=10):
+        self._bg_token = bg_token
+        self._themed = []
+        self._appearance_cb = None
+        opts = {}
+        if width is not None:
+            opts['width'] = _px(master, width)
+        super().__init__(master, bg=resolve(bg_token), highlightthickness=0,
+                         bd=0, **opts)
+        if width is not None:
+            self.pack_propagate(False)
+        mode = _mode()
+        bg = resolve(bg_token, mode)
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0,
+                                width=1, height=1)
+        self.canvas.pack(side='left', fill='both', expand=True)
+        self.scrollbar = SlimScrollbar(self, command=self.canvas.yview,
+                                       bg_token=bg_token)
+        self.scrollbar.pack(
+            side='right', fill='y',
+            padx=tuple(_px(self, value) for value in scrollbar_padx),
+            pady=_px(self, scrollbar_pady))
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.content = tk.Frame(self.canvas, bg=bg, highlightthickness=0, bd=0)
+        self._win = self.canvas.create_window((0, 0), window=self.content,
+                                              anchor='nw')
+        self.content.bind('<Configure>', self._on_content_configure)
+        self.canvas.bind('<Configure>', self._on_canvas_configure)
+        self._bind_wheel(self.canvas)
+        self._bind_wheel(self.content)
+        try:
+            self._appearance_cb = self._on_appearance_changed
+            AppearanceModeTracker.add(self._appearance_cb, self)
+        except Exception:
+            self._appearance_cb = None
+
+    # scroll plumbing
+    def _on_content_configure(self, _event=None):
+        try:
+            self.canvas.configure(
+                scrollregion=(0, 0, self.content.winfo_reqwidth(),
+                              self.content.winfo_height()))
+        except tk.TclError:
+            pass
+
+    def _on_canvas_configure(self, event):
+        try:
+            self.canvas.itemconfigure(self._win, width=event.width)
+        except tk.TclError:
+            pass
+
+    def _on_appearance_changed(self, _mode_name=None):
+        try:
+            self.after_idle(self.apply_theme)
+        except tk.TclError:
+            pass
+
+    def _bind_wheel(self, widget):
+        if getattr(widget, '_uav_native_wheel', False):
+            return
+        try:
+            widget._uav_native_wheel = True
+            widget.bind('<MouseWheel>', self._on_wheel, add='+')
+            widget.bind('<Button-4>', self._on_wheel, add='+')
+            widget.bind('<Button-5>', self._on_wheel, add='+')
+        except tk.TclError:
+            pass
+
+    def _on_wheel(self, event):
+        try:
+            num = getattr(event, 'num', None)
+            if num == 4:
+                step = -3
+            elif num == 5:
+                step = 3
+            else:
+                delta = getattr(event, 'delta', 0)
+                if not delta:
+                    return None
+                if sys.platform == 'darwin':
+                    step = -2 * delta
+                elif abs(delta) >= 120:
+                    step = -int(delta / 120) * 3
+                else:
+                    step = -3 if delta > 0 else 3
+            self.canvas.yview_scroll(int(step), 'units')
+        except tk.TclError:
+            pass
+        return 'break'
+
+    def enable_mousewheel(self):
+        """Bind wheel events on freshly rebuilt content children."""
+        stack = [self.content]
+        while stack:
+            parent = stack.pop()
+            try:
+                children = parent.winfo_children()
+            except tk.TclError:
+                continue
+            for child in children:
+                if isinstance(child, tk.Menu):
+                    continue
+                self._bind_wheel(child)
+                stack.append(child)
+
+    def register(self, widget):
+        self._themed.append(widget)
+        return widget
+
+    def clear(self, *, reset_scroll=True):
+        content = getattr(self, 'content', None)
+        if content is not None:
+            for w in content.winfo_children():
+                try:
+                    w.destroy()
+                except tk.TclError:
+                    pass
+        alive = []
+        for w in self._themed:
+            try:
+                if w.winfo_exists():
+                    alive.append(w)
+            except tk.TclError:
+                pass
+        self._themed = alive
+        if reset_scroll:
+            try:
+                self.canvas.yview_moveto(0)
+            except tk.TclError:
+                pass
+
+    def apply_theme(self):
+        mode = _mode()
+        bg = resolve(self._bg_token, mode)
+        try:
+            tk.Frame.configure(self, bg=bg)
+            self.canvas.configure(bg=bg)
+            self.content.configure(bg=bg)
+            self.scrollbar.apply_theme()
+        except tk.TclError:
+            return
+        alive = []
+        for widget in list(self._themed):
+            try:
+                if not widget.winfo_exists():
+                    continue
+                widget.apply_theme()
+                alive.append(widget)
+            except tk.TclError:
+                pass
+        self._themed = alive
+
+    def destroy(self):
+        if self._appearance_cb is not None:
+            try:
+                AppearanceModeTracker.remove(self._appearance_cb)
+            except Exception:
+                pass
+            self._appearance_cb = None
+        super().destroy()
+
+
 class NativeBandwidthControl(tk.Frame):
     """Editable MB/s control (native-Tk twin of ui.bandwidth.BandwidthControl)."""
 
@@ -755,6 +1026,7 @@ class NativeBandwidthControl(tk.Frame):
         self.apply_theme()
 
     def commit(self, _event=None):
+        from uav_downloader.ui.bandwidth import parse_bandwidth
         try:
             value = parse_bandwidth(self._value.get())
         except ValueError:
@@ -776,8 +1048,11 @@ class NativeBandwidthControl(tk.Frame):
     def _set_border(self, token):
         self._border_token = token
         color = resolve(token)
+        box = getattr(self, '_box', None)
+        if box is None:
+            return
         try:
-            self._box.configure(highlightbackground=color, highlightcolor=color)
+            box.configure(highlightbackground=color, highlightcolor=color)
         except tk.TclError:
             pass
 

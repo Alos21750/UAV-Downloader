@@ -11,11 +11,11 @@ import tkinter as tk
 
 
 def _settings_view_scenario():
-    import customtkinter as ctk
+    from uav_downloader.ui import appearance
     from uav_downloader.ui import settings_view as sv
     from uav_downloader.ui.theme import BG_DARK, TEXT_PRI
 
-    root = ctk.CTk()
+    root = tk.Tk()
     root.withdraw()
     root.overrideredirect(True)
     root.attributes("-alpha", 0)
@@ -116,19 +116,19 @@ def _settings_view_scenario():
     assert unit_gap >= sv._px(bw, 5), unit_gap
 
     # Appearance-mode callback re-themes the native widgets.
-    original = ctk.get_appearance_mode()
+    original = appearance.get_theme_mode()
     try:
-        ctk.set_appearance_mode("Light")
+        appearance.set_appearance_mode("Light")
         for _ in range(3):
             root.update_idletasks(); root.update()
         light_bg = view.canvas.cget("bg")
         assert light_bg == sv.resolve(BG_DARK, "light")
-        ctk.set_appearance_mode("Dark")
+        appearance.set_appearance_mode("Dark")
         for _ in range(3):
             root.update_idletasks(); root.update()
         assert view.canvas.cget("bg") == sv.resolve(BG_DARK, "dark")
     finally:
-        ctk.set_appearance_mode(original.lower())
+        appearance.set_appearance_mode(original)
         root.update_idletasks()
 
     # Scroll container reports a scrollable region and the slim scrollbar

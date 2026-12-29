@@ -11,18 +11,18 @@ import tkinter as tk
 
 
 def _browse_view_scenario():
-    import customtkinter as ctk
     from uav_downloader.i18n.locales import T
+    from uav_downloader.ui import appearance
     from uav_downloader.ui import browse_view as bv
     from uav_downloader.ui import settings_view as sv
     from uav_downloader.ui.theme import ACCENT_DIM, BG_CARD, BG_DARK
 
-    root = ctk.CTk()
+    root = tk.Tk()
     root.withdraw()
     root.overrideredirect(True)
     root.attributes("-alpha", 0)
     root.geometry("1280x760+0+0")
-    tab = ctk.CTkFrame(root)
+    tab = tk.Frame(root)
     tab.pack(fill="both", expand=True)
     calls = []
     view = bv.BrowseView(
@@ -141,19 +141,19 @@ def _browse_view_scenario():
     assert card.sel_btn._kind == "secondary"
 
     # Appearance mode callback re-themes chrome + scroll canvas + card.
-    original = ctk.get_appearance_mode()
+    original = appearance.get_theme_mode()
     try:
-        ctk.set_appearance_mode("Light")
+        appearance.set_appearance_mode("Light")
         for _ in range(4):
             root.update_idletasks(); root.update()
         assert view.grid_scroll.canvas.cget("bg") == sv.resolve(BG_DARK, "light")
         assert card.cget("bg") == sv.resolve(BG_CARD, "light")
-        ctk.set_appearance_mode("Dark")
+        appearance.set_appearance_mode("Dark")
         for _ in range(4):
             root.update_idletasks(); root.update()
         assert view.grid_scroll.canvas.cget("bg") == sv.resolve(BG_DARK, "dark")
     finally:
-        ctk.set_appearance_mode(original.lower())
+        appearance.set_appearance_mode(original)
         root.update_idletasks()
     root.destroy()
 

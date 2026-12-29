@@ -12,7 +12,7 @@ binaries = []
 hiddenimports = [
     'cloudscraper', 'Crypto.Cipher.AES', 'm3u8',
     'imageio_ffmpeg', 'imageio_ffmpeg.binaries',
-    'customtkinter', 'curl_cffi', '_cffi_backend',
+    'curl_cffi', '_cffi_backend',
     'uav_downloader.core.crashlog', 'certifi', 'faulthandler',
     'uav_downloader.core.updater', 'uav_downloader.core.ssl',
     'uav_downloader.subtitles.engine', 'uav_downloader.subtitles.domain',
@@ -24,9 +24,9 @@ hiddenimports = [
     'socks', 'urllib3.contrib.socks',
 ]
 
-# Collect package data (cloudscraper browser profiles, certifi certs, customtkinter themes)
+# Collect package data (cloudscraper browser profiles, certifi certs, etc.)
 for pkg in [
-        'cloudscraper', 'certifi', 'customtkinter', 'curl_cffi',
+        'cloudscraper', 'certifi', 'curl_cffi',
         'imageio_ffmpeg', 'ctranslate2', 'sentencepiece', 'opencc']:
     tmp = collect_all(pkg)
     datas += tmp[0]; binaries += tmp[1]; hiddenimports += tmp[2]

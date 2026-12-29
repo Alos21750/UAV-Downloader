@@ -15,26 +15,19 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from uav_downloader.i18n.locales import T
+from uav_downloader.ui.appearance import AppearanceModeTracker, get_appearance_mode
 from uav_downloader.ui.settings_view import _px, px_font
 from uav_downloader.ui.theme import (
     ACCENT_DIM, BORDER, BORDER_HOVER, BG_CARD, BG_CARD_HOVER, BG_DARK,
     BG_SECTION, TEXT_DIM, TEXT_PRI, TEXT_SEC, color_for_mode,
 )
 
-try:  # CustomTkinter >= 5
-    from customtkinter.windows.widgets.appearance_mode.appearance_mode_tracker import (
-        AppearanceModeTracker,
-    )
-except Exception:  # pragma: no cover - very old / restructured CTk
-    AppearanceModeTracker = None
-
 
 def _mode() -> str:
-    return 'light' if ctk.get_appearance_mode() == 'Light' else 'dark'
+    return 'light' if get_appearance_mode() == 'Light' else 'dark'
 
 
 class DownloadListView(tk.Frame):

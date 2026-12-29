@@ -7,4 +7,9 @@ class ScrollableFrame(ctk.CTkScrollableFrame):
         # Tcl paths have no Python widget ancestry to match to this canvas.
         if isinstance(widget, str):
             return False
-        return super()._check_if_valid_scroll(widget)
+        checker = getattr(super(), '_check_if_valid_scroll', None)
+        if callable(checker):
+            return checker(widget)
+        # CustomTkinter 5.2 removed the helper; keep the same ancestry guard.
+        master = getattr(widget, 'master', None)
+        return master is self._parent_canvas or master is self

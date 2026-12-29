@@ -12,11 +12,11 @@ from tkinter import ttk
 
 
 def _treeview_list():
-    import customtkinter as ctk
     from PIL import Image
+    from uav_downloader.ui import appearance
     from uav_downloader.ui.download_list import DownloadListView
 
-    root = ctk.CTk()
+    root = tk.Tk()
     root.withdraw()
     root.overrideredirect(True)
     root.attributes("-alpha", 0)
@@ -102,10 +102,10 @@ def _treeview_list():
         BG_CARD, BG_CARD_HOVER, BG_DARK, BG_SECTION, BORDER_HOVER, TEXT_PRI,
         color_for_mode,
     )
-    original = ctk.get_appearance_mode()
+    original = appearance.get_theme_mode()
     try:
         for target, mode in (("Light", "light"), ("Dark", "dark")):
-            ctk.set_appearance_mode(target)
+            appearance.set_appearance_mode(target)
             for _ in range(4):
                 root.update_idletasks()
                 root.update()
@@ -137,7 +137,7 @@ def _treeview_list():
             assert thumb_hover and all(
                 v == color_for_mode(BORDER_HOVER, mode) for v in thumb_hover), thumb_hover
     finally:
-        ctk.set_appearance_mode(original.lower())
+        appearance.set_appearance_mode(original)
         root.update_idletasks()
     root.destroy()
 

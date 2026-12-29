@@ -34,7 +34,7 @@ except Exception:
 from uav_downloader.cli.args import av_recommand, get_parser
 from uav_downloader import sites as M3U8Sites
 
-# Use modern CustomTkinter GUI by default; fall back to basic tkinter if unavailable
+# Use the native Tk GUI by default; fall back to legacy tkinter if unavailable
 try:
     from uav_downloader.apps.browse import gui_modern_main as _gui_main
     _USE_MODERN = True

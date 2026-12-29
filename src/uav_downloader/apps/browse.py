@@ -21,11 +21,20 @@ from tkinter import filedialog, messagebox
 from typing import Optional
 from urllib.parse import urlsplit
 
-import customtkinter as ctk
-from uav_downloader.ui.scroll import ScrollableFrame
+from uav_downloader.ui.appearance import (
+    AppearanceModeTracker,
+    get_appearance_mode,
+    set_appearance_mode,
+)
 from uav_downloader.ui.download_list import DownloadListView
-from uav_downloader.ui.browse_view import BrowseView, FlatFrame, LinkButton, VideoCard
-from uav_downloader.ui.settings_view import ThemedLabel, _px, _scale, px_font
+from uav_downloader.ui.browse_view import (
+    BrowseView, FlatFrame, FlatSegmented, LinkButton, NativeScrollArea,
+    VideoCard,
+)
+from uav_downloader.ui.settings_view import (
+    CanvasButton, Card, FlatCheckbutton, FlatDropdown, FlatEntry,
+    NativeBandwidthControl, ThemedLabel, _px, _scale, px_font, resolve,
+)
 import requests
 from PIL import Image
 
@@ -1466,7 +1475,7 @@ def fetch_page_data(browser_cls, url: str, *, cancel_check=None) -> dict:
 # ── Thumbnail loader ────────────────────────────────────────────────
 _thumb_session: Optional[requests.Session] = None
 _thumb_lock = threading.Lock()
-_thumb_cache: dict = {}   # url -> PIL.Image (raw, not CTkImage; Tk root needed)
+_thumb_cache: dict = {}   # url -> PIL.Image (raw; Tk ImagePhoto must be made on the UI thread)
 _thumb_cache_lock = threading.Lock()   # guards _thumb_cache mutation across the 4 worker threads
 _THUMB_SIZE = (300, 169)  # readable 16:9 cards at the default three-column layout
 
@@ -1564,7 +1573,65 @@ def _fetch_thumbnail(url: str, site_key: str = '') -> Optional[Image.Image]:
 
 
 # ── Main App ─────────────────────────────────────────────────────────
-class ModernApp(ctk.CTk):
+def _native_label(parent, text='', *, color=TEXT_PRI, size=11, bold=False,
+                  bg_token=BG_CARD, wrap=0, justify='left', anchor='w',
+                  family=None, **kw):
+    if family:
+        font = (family, -max(1, int(round(_px(parent, size)))),
+                'bold' if bold else 'normal')
+    else:
+        font = px_font(parent, size, bold)
+    return ThemedLabel(
+        parent, text=text, text_color=color, bg_token=bg_token, font=font,
+        wraplength=_px(parent, wrap) if wrap else 0,
+        justify=justify, anchor=anchor, **kw)
+
+
+def _native_button(parent, text, command, *, width=80, height=38,
+                   kind='secondary', bg_token=BG_CARD, size=11, bold=False,
+                   text_color=None):
+    return CanvasButton(
+        parent, text=text, command=command, width=width, height=height,
+        kind=kind, bg_token=bg_token, size=size, bold=bold,
+        text_color=text_color, radius=CONTROL_RADIUS)
+
+
+def _native_entry_box(parent, *, var=None, width=None, height=38,
+                      parent_bg=BG_SECTION, bg_token=BG_INPUT, size=11,
+                      padx=0, **kw):
+    holder = FlatFrame(parent, bg_token=parent_bg, height=_px(parent, height))
+    if width is not None:
+        holder.configure(width=_px(parent, width))
+    holder.pack_propagate(False)
+    entry = FlatEntry(
+        holder, var=var, bg_token=bg_token, fg_token=TEXT_PRI,
+        border_token=BORDER, size=size, **kw)
+    entry.pack(fill='both', expand=True, padx=_px(parent, padx) if padx else 0)
+    return holder, entry
+
+
+def _native_dropdown(parent, *, values, variable, command=None, width=160,
+                     height=36, parent_bg=BG_CARD, bg_token=BG_INPUT,
+                     size=11):
+    return FlatDropdown(
+        parent, values=values, variable=variable, command=command,
+        width=width, height=height, parent_bg=parent_bg, bg_token=bg_token,
+        size=size)
+
+
+def _native_cell_label(parent, text='', *, width=86, height=38,
+                       bg_token=BG_SECTION, color=TEXT_SEC, size=11,
+                       bold=True):
+    cell = FlatFrame(parent, bg_token=bg_token, width=_px(parent, width),
+                     height=_px(parent, height))
+    cell.pack_propagate(False)
+    _native_label(cell, text, color=color, size=size, bold=bold,
+                  bg_token=bg_token, anchor='w').pack(
+                      fill='both', expand=True)
+    return cell
+
+
+class ModernApp(tk.Tk):
     def __init__(self, url: str = '', dest: str = 'download', lang: str = 'en'):
         super().__init__()
         self._is_closing = False
@@ -1579,17 +1646,18 @@ class ModernApp(ctk.CTk):
         self._lang_code_by_name = {name: code for code, name in LANGUAGES}
         self._lang_name_by_code = {code: name for code, name in LANGUAGES}
         self._theme_mode = config.get_theme()
-        ctk.set_appearance_mode(self._theme_mode)
-        ctk.set_default_color_theme('blue')
+        set_appearance_mode(self._theme_mode)
 
         stored = config.get_ui_lang()
         set_lang(stored or 'en')
         self._needs_lang_prompt = (stored is None)
 
         self.title(f"{APP_DISPLAY_NAMES['browse']} — {PRODUCT_NAME}")
-        self.geometry('1280x820')
-        self.minsize(980, 680)
-        self.configure(fg_color=BG_DARK)
+        scale = _scale(self)
+        self.geometry(
+            f"{int(round(1280 * scale))}x{int(round(820 * scale))}")
+        self.minsize(int(round(980 * scale)), int(round(680 * scale)))
+        self.configure(bg=resolve(BG_DARK))
 
         self._dest = (
             config.get_download_directory()
@@ -1671,6 +1739,11 @@ class ModernApp(ctk.CTk):
         speed_limiter.set_limit(self._speed_mbps)
 
         self._build_ui()
+        self._appearance_cb = self._on_appearance_changed
+        try:
+            AppearanceModeTracker.add(self._appearance_cb, self)
+        except Exception:
+            self._appearance_cb = None
         self.bind('<Configure>', self._on_root_resize, add='+')
         self.protocol('WM_DELETE_WINDOW', self._on_close)
         self._startup_complete = True
@@ -1699,9 +1772,9 @@ class ModernApp(ctk.CTk):
     def _ask_language_first_run(self):
         popup = None
         try:
-            idx = 0 if ctk.get_appearance_mode() == 'Light' else 1
+            mode = get_appearance_mode().lower()
             def C(tok):                      # resolve a (light,dark) token to a single hex string
-                return tok[idx] if isinstance(tok, (tuple, list)) else tok
+                return resolve(tok, mode)
             bg, card, fg, border, accent, cardh = (
                 C(BG_DARK), C(BG_CARD), C(TEXT_PRI), C(BORDER_HOVER), C(ACCENT), C(BG_CARD_HOVER))
 
@@ -1776,7 +1849,7 @@ class ModernApp(ctk.CTk):
             return
 
         # No Tk calls from worker threads, even before mainloop or while
-        # CustomTkinter processes a close event during its startup update.
+        # startup callbacks may be closing the root window.
         self._ui_callbacks.put((gen, fn))
 
     def _drain_ui_callbacks(self):
@@ -1813,43 +1886,41 @@ class ModernApp(ctk.CTk):
         self._update_prompt_shown = True
         prompt = None
         try:
-            prompt = ctk.CTkToplevel(self)
+            prompt = tk.Toplevel(self)
             prompt.title(T('update_prompt_title'))
-            prompt.configure(fg_color=BG_CARD)
+            prompt.configure(bg=resolve(BG_CARD))
             prompt.resizable(False, False)
             prompt.transient(self)
 
-            pos_width, pos_height = 420, 220
+            pos_width, pos_height = _px(self, 420), _px(self, 220)
             self.update_idletasks()
             x = self.winfo_rootx() + max((self.winfo_width() - pos_width) // 2, 0)
-            y = self.winfo_rooty() + 80
+            y = self.winfo_rooty() + _px(self, 80)
             x = max(min(x, self.winfo_screenwidth() - pos_width), 0)
             y = max(min(y, self.winfo_screenheight() - pos_height), 0)
 
-            body = ctk.CTkFrame(prompt, fg_color=BG_CARD, corner_radius=0)
-            body.pack(fill='both', expand=True, padx=22, pady=20)
+            body = FlatFrame(prompt, bg_token=BG_CARD)
+            body.pack(fill='both', expand=True, padx=_px(self, 22), pady=_px(self, 20))
 
-            ctk.CTkLabel(
-                body, text=T('update_prompt_title'),
-                font=(ui_font(), 16, 'bold'), text_color=TEXT_PRI
-            ).pack(anchor='w')
+            _native_label(
+                body, T('update_prompt_title'), color=TEXT_PRI, size=16,
+                bold=True, bg_token=BG_CARD).pack(anchor='w')
 
             tag = (info or {}).get('tag') or (info or {}).get('version')
-            ctk.CTkLabel(
-                body, text=T('update_available', version=tag),
-                font=(ui_font(), 12), text_color=TEXT_SEC,
-                wraplength=360, justify='left'
-            ).pack(anchor='w', pady=(12, 0))
+            _native_label(
+                body, T('update_available', version=tag), color=TEXT_SEC,
+                size=12, bg_token=BG_CARD, wrap=360, justify='left').pack(
+                    anchor='w', pady=(_px(self, 12), 0))
 
             note = self._short_update_note(info)
             if note:
-                ctk.CTkLabel(
-                    body, text=note, font=(ui_font(), 12),
-                    text_color=TEXT_DIM, wraplength=360, justify='left'
-                ).pack(anchor='w', pady=(8, 0))
+                _native_label(
+                    body, note, color=TEXT_DIM, size=12, bg_token=BG_CARD,
+                    wrap=360, justify='left').pack(
+                        anchor='w', pady=(_px(self, 8), 0))
 
-            row = ctk.CTkFrame(body, fg_color='transparent')
-            row.pack(fill='x', pady=(18, 0))
+            row = FlatFrame(body, bg_token=BG_CARD)
+            row.pack(fill='x', pady=(_px(self, 18), 0))
 
             def _close():
                 try:
@@ -1861,19 +1932,15 @@ class ModernApp(ctk.CTk):
                 _close()
                 self._start_update_install()
 
-            later_btn = ctk.CTkButton(
-                row, text=T('update_prompt_later'), width=118, height=34,
-                corner_radius=8, fg_color='transparent', border_width=1,
-                border_color=BORDER_HOVER, hover_color=BG_CARD_HOVER,
-                text_color=TEXT_PRI, command=_close)
-
-            update_btn = ctk.CTkButton(
-                row, text=T('update_now_btn'), width=118, height=34,
-                corner_radius=8, fg_color=ACCENT, hover_color=ACCENT_HOVER,
-                text_color=('#FFFFFF', '#FFFFFF'), command=_install
-            )
+            later_btn = _native_button(
+                row, T('update_prompt_later'), _close, width=118, height=34,
+                kind='secondary', bg_token=BG_CARD, size=12, text_color=TEXT_PRI)
+            update_btn = _native_button(
+                row, T('update_now_btn'), _install, width=118, height=34,
+                kind='primary', bg_token=BG_CARD, size=12, bold=True,
+                text_color=WHITE)
             update_btn.pack(side='right')
-            later_btn.pack(side='right', padx=(0, 8))
+            later_btn.pack(side='right', padx=(0, _px(self, 8)))
 
             prompt.protocol('WM_DELETE_WINDOW', _close)
             prompt.bind('<Escape>', lambda _event: _close())
@@ -2049,15 +2116,61 @@ class ModernApp(ctk.CTk):
         except ValueError:
             idx = 0
         self._theme_mode = modes[(idx + 1) % len(modes)]
-        ctk.set_appearance_mode(self._theme_mode)
+        set_appearance_mode(self._theme_mode)
         config.set_theme(self._theme_mode)
         self._theme_btn.configure(text=self._theme_glyph())
+
+    def _on_appearance_changed(self, _mode_name=None):
+        if getattr(self, '_is_closing', False):
+            return
+        try:
+            self.after_idle(self._apply_theme_all)
+        except tk.TclError:
+            pass
+
+    def _apply_theme_all(self):
+        if getattr(self, '_is_closing', False):
+            return
+        try:
+            tk.Tk.configure(self, bg=resolve(BG_DARK))
+        except tk.TclError:
+            return
+        self._apply_theme_tree(self)
+        if hasattr(self, '_tab_keys') and hasattr(self, '_active_tab_idx'):
+            try:
+                self._select_tab(self._tab_keys[self._active_tab_idx])
+            except (tk.TclError, IndexError, ValueError):
+                pass
+
+    def _apply_theme_tree(self, widget):
+        try:
+            children = widget.winfo_children()
+        except tk.TclError:
+            return
+        for child in children:
+            fn = getattr(child, 'apply_theme', None)
+            if callable(fn):
+                try:
+                    fn()
+                except tk.TclError:
+                    pass
+            self._apply_theme_tree(child)
+
+    def destroy(self):
+        cb = getattr(self, '_appearance_cb', None)
+        if cb is not None:
+            try:
+                AppearanceModeTracker.remove(cb)
+            except Exception:
+                pass
+            self._appearance_cb = None
+        super().destroy()
 
     def _on_root_resize(self, event):
         if event.widget is not self or self._is_closing:
             return
         try:
-            logical_width = event.width / max(self._get_window_scaling(), 1.0)
+            logical_width = event.width / max(_scale(self), 1.0)
         except Exception:
             logical_width = event.width
         columns = browse_columns_for_width(logical_width)
@@ -2099,8 +2212,8 @@ class ModernApp(ctk.CTk):
             try:
                 w['lbl'].configure(
                     text_color=(TEXT_PRI if active else TEXT_SEC),
-                    font=(ui_font(), 13, 'bold') if active else (ui_font(), 13))
-                w['underline'].configure(fg_color=(ACCENT if active else 'transparent'))
+                    font=px_font(self, 13, active))
+                w['underline'].configure(bg_token=(ACCENT if active else BG_HEADER))
             except tk.TclError:
                 pass
         self._active_tab_idx = self._tab_keys.index(key)
@@ -2312,110 +2425,111 @@ class ModernApp(ctk.CTk):
         self._refresh_downloads(schedule=False)
 
     def _build_ui(self):
+        root_bg = resolve(BG_DARK)
+        try:
+            tk.Tk.configure(self, bg=root_bg)
+        except tk.TclError:
+            pass
+
         # ── Header bar ──────────────────────────────────────────────
-        header = ctk.CTkFrame(self, height=64, fg_color=BG_HEADER, corner_radius=0)
+        header = FlatFrame(self, height=_px(self, 64), bg_token=BG_HEADER)
         header.pack(fill='x')
         header.pack_propagate(False)
 
-        # Brand — stacked to keep the product name readable at compact widths.
-        brand = ctk.CTkFrame(header, fg_color='transparent')
-        brand.pack(side='left', padx=24, fill='y')
-        ctk.CTkLabel(brand, text=APP_DISPLAY_NAMES['browse'],
-                     font=(ui_font(), 17, 'bold'),
-                     text_color=TEXT_PRI).pack(anchor='w', pady=(9, 0))
-        ctk.CTkLabel(brand, text='UAV DOWNLOADER  /  BROWSER',
-                     font=('Consolas', 9, 'bold'),
-                     text_color=ACCENT).pack(anchor='w', pady=(0, 9))
+        brand = FlatFrame(header, bg_token=BG_HEADER)
+        brand.pack(side='left', padx=_px(self, 24), fill='y')
+        _native_label(
+            brand, APP_DISPLAY_NAMES['browse'], color=TEXT_PRI, size=17,
+            bold=True, bg_token=BG_HEADER, anchor='w').pack(
+                anchor='w', pady=(_px(self, 9), 0))
+        _native_label(
+            brand, 'UAV DOWNLOADER  /  BROWSER', color=ACCENT, size=9,
+            bold=True, bg_token=BG_HEADER, family='Consolas',
+            anchor='w').pack(anchor='w', pady=(0, _px(self, 9)))
 
-        # Right info
-        right_info = ctk.CTkFrame(header, fg_color='transparent')
-        right_info.pack(side='right', padx=24, fill='y')
-        version_box = ctk.CTkFrame(
-            right_info, fg_color=BG_BADGE, corner_radius=6,
-            border_width=1, border_color=BORDER)
-        version_box.pack(side='right', padx=(10, 0), pady=14)
-        ctk.CTkLabel(version_box, text=f'v{APP_VERSION}',
-                     font=('Consolas', 10, 'bold'),
-                     text_color=TEXT_SEC).pack(side='left', padx=10, pady=4)
-        self._update_badge = ctk.CTkLabel(
-            version_box, text=T('update_new_badge'),
-            font=(ui_font(), 12, 'bold'), text_color=ACCENT)
+        right_info = FlatFrame(header, bg_token=BG_HEADER)
+        right_info.pack(side='right', padx=_px(self, 24), fill='y')
+        version_box = Card(right_info, bg_token=BG_BADGE, border_token=BORDER)
+        version_box.pack(side='right', padx=(_px(self, 10), 0), pady=_px(self, 14))
+        _native_label(
+            version_box, f'v{APP_VERSION}', color=TEXT_SEC, size=10,
+            bold=True, bg_token=BG_BADGE, family='Consolas').pack(
+                side='left', padx=_px(self, 10), pady=_px(self, 4))
+        self._update_badge = _native_label(
+            version_box, T('update_new_badge'), color=ACCENT, size=12,
+            bold=True, bg_token=BG_BADGE)
         try:
             self._update_badge.configure(cursor='hand2')
         except Exception:
             pass
         self._update_badge.bind('<Button-1>', self._show_update_settings)
-        self._theme_btn = ctk.CTkButton(
-            right_info, text=self._theme_glyph(), width=36, height=36,
-            corner_radius=CONTROL_RADIUS, fg_color=BG_CARD, border_width=1,
-            border_color=BORDER, hover_color=BG_CARD_HOVER,
-            text_color=TEXT_SEC, font=(ui_font(), 14),
-            command=self._cycle_theme)
-        self._theme_btn.pack(side='right', padx=(8, 0), pady=14)
-        self._lang_var = ctk.StringVar(value=self._lang_name_by_code.get(get_lang(), 'English'))
-        self._lang_menu = ctk.CTkOptionMenu(
+        self._theme_btn = _native_button(
+            right_info, self._theme_glyph(), self._cycle_theme, width=36,
+            height=36, kind='secondary', bg_token=BG_CARD, size=14,
+            text_color=TEXT_SEC)
+        self._theme_btn.pack(side='right', padx=(_px(self, 8), 0),
+                             pady=_px(self, 14))
+        self._lang_var = tk.StringVar(
+            value=self._lang_name_by_code.get(get_lang(), 'English'))
+        self._lang_menu = _native_dropdown(
             right_info, values=[name for _, name in LANGUAGES],
             variable=self._lang_var, command=self._on_lang_change,
-            width=126, height=36, corner_radius=CONTROL_RADIUS,
-            fg_color=BG_INPUT, button_color=BORDER_HOVER,
-            button_hover_color=ACCENT, text_color=TEXT_PRI,
-            dropdown_fg_color=BG_CARD, dropdown_hover_color=BG_CARD_HOVER,
-            dropdown_text_color=TEXT_PRI,
-            font=(ui_font(), 11), dropdown_font=(ui_font(), 11))
-        self._lang_menu.pack(side='right', pady=14)
+            width=126, height=36, parent_bg=BG_HEADER, bg_token=BG_INPUT,
+            size=11)
+        self._lang_menu.pack(side='right', pady=_px(self, 14))
 
-        # Header separator
-        ctk.CTkFrame(self, height=1, fg_color=BORDER, corner_radius=0).pack(fill='x')
+        FlatFrame(self, height=_px(self, 1), bg_token=BORDER).pack(fill='x')
 
-        # ── Custom underline tab bar (Studio Noir) ──────────────────
+        # ── Underline tab bar ───────────────────────────────────────
         self._tab_keys = ['browse', 'download', 'settings']
-        tab_labels = {'browse': T('tab_browse'), 'download': T('tab_download'), 'settings': T('tab_settings')}
-
-        tabbar = ctk.CTkFrame(self, height=48, fg_color=BG_HEADER, corner_radius=0)
+        tab_labels = {
+            'browse': T('tab_browse'),
+            'download': T('tab_download'),
+            'settings': T('tab_settings'),
+        }
+        tabbar = FlatFrame(self, height=_px(self, 48), bg_token=BG_HEADER)
         tabbar.pack(fill='x')
         tabbar.pack_propagate(False)
-        tabbar_inner = ctk.CTkFrame(tabbar, fg_color='transparent')
-        tabbar_inner.pack(side='left', padx=18, fill='y')
+        tabbar_inner = FlatFrame(tabbar, bg_token=BG_HEADER)
+        tabbar_inner.pack(side='left', padx=_px(self, 18), fill='y')
 
-        self._tab_buttons = {}   # key -> {'lbl': CTkLabel, 'underline': CTkFrame}
+        self._tab_buttons = {}
         for key in self._tab_keys:
-            holder = ctk.CTkFrame(tabbar_inner, fg_color='transparent')
-            holder.pack(side='left', padx=(0, 6), fill='y')
-            # underline FIRST at the bottom so it is never clipped
-            underline = ctk.CTkFrame(holder, height=3, fg_color='transparent', corner_radius=2)
-            underline.pack(side='bottom', fill='x', padx=4, pady=(0, 0))
-            lbl = ctk.CTkLabel(holder, text=tab_labels[key],
-                               font=(ui_font(), 13), text_color=TEXT_SEC, cursor='hand2')
-            lbl.pack(side='top', fill='both', expand=True, padx=14)
+            holder = FlatFrame(tabbar_inner, bg_token=BG_HEADER)
+            holder.pack(side='left', padx=(0, _px(self, 6)), fill='y')
+            underline = FlatFrame(
+                holder, height=_px(self, 3), bg_token=BG_HEADER)
+            underline.pack(side='bottom', fill='x', padx=_px(self, 4))
+            lbl = _native_label(
+                holder, tab_labels[key], color=TEXT_SEC, size=13,
+                bg_token=BG_HEADER, cursor='hand2')
+            lbl.pack(side='top', fill='both', expand=True, padx=_px(self, 14))
             lbl.bind('<Button-1>', lambda e, k=key: self._select_tab(k))
             self._tab_buttons[key] = {'lbl': lbl, 'underline': underline}
 
-        # Header separator already drawn above; add one below the tab bar
-        ctk.CTkFrame(self, height=1, fg_color=BORDER, corner_radius=0).pack(fill='x')
+        FlatFrame(self, height=_px(self, 1), bg_token=BORDER).pack(fill='x')
 
-        # Content container holding the 3 tab frames
-        self._tab_container = ctk.CTkFrame(self, fg_color=BG_DARK, corner_radius=0)
+        self._tab_container = FlatFrame(self, bg_token=BG_DARK)
         self._tab_container.pack(fill='both', expand=True)
         self._tab_frames = {}
         for key in self._tab_keys:
-            self._tab_frames[key] = ctk.CTkFrame(
-                self._tab_container, fg_color=BG_DARK, corner_radius=0)
+            self._tab_frames[key] = FlatFrame(
+                self._tab_container, bg_token=BG_DARK)
 
         self._build_browse_tab()
         self._build_download_tab()
         self._build_settings_tab()
-
         self._select_tab(self._tab_keys[self._active_tab_idx])
 
         # ── Status bar ──────────────────────────────────────────────
-        ctk.CTkFrame(self, height=1, fg_color=BORDER, corner_radius=0).pack(fill='x')
-        status_bar = ctk.CTkFrame(self, height=30, fg_color=BG_HEADER, corner_radius=0)
+        FlatFrame(self, height=_px(self, 1), bg_token=BORDER).pack(fill='x')
+        status_bar = FlatFrame(self, height=_px(self, 30), bg_token=BG_HEADER)
         status_bar.pack(fill='x')
         status_bar.pack_propagate(False)
-        self._status_lbl = ctk.CTkLabel(status_bar, text=T('status_ready'),
-                                         font=('Consolas', 10),
-                                         text_color=TEXT_SEC)
-        self._status_lbl.pack(side='left', padx=16)
+        self._status_lbl = _native_label(
+            status_bar, T('status_ready'), color=TEXT_SEC, size=10,
+            bg_token=BG_HEADER, family='Consolas')
+        self._status_lbl.pack(side='left', padx=_px(self, 16), fill='y')
 
     # ── Browse Tab ───────────────────────────────────────────────────
     def _build_browse_tab(self):
@@ -2461,125 +2575,116 @@ class ModernApp(ctk.CTk):
         tab = self._tab_frames['download']
 
         # ── Input section ───────────────────────────────────────────
-        input_frame = ctk.CTkFrame(tab, fg_color=BG_SECTION, corner_radius=0)
+        input_frame = FlatFrame(tab, bg_token=BG_SECTION)
         input_frame.pack(fill='x')
 
-        # Save location
-        row1 = ctk.CTkFrame(input_frame, fg_color='transparent')
-        row1.pack(fill='x', padx=20, pady=(14, 5))
-        ctk.CTkLabel(row1, text=T('save_location'), text_color=TEXT_SEC, width=86,
-                     font=(ui_font(), 11, 'bold'), anchor='w').pack(side='left')
-        self._dest_var = ctk.StringVar(value=self._dest)
-        ctk.CTkEntry(row1, textvariable=self._dest_var,
-                     height=38, corner_radius=CONTROL_RADIUS,
-                     fg_color=BG_INPUT, border_color=BORDER, border_width=1,
-                     text_color=TEXT_PRI, font=(ui_font(), 11)).pack(side='left', fill='x',
-                                               expand=True, padx=10)
-        ctk.CTkButton(row1, text=T('browse_folder'), width=72, height=38, corner_radius=CONTROL_RADIUS,
-                      fg_color='transparent', border_width=1, border_color=BORDER_HOVER,
-                      hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-                      command=self._pick_dest).pack(side='left')
-        ctk.CTkButton(row1, text=T('open_btn'), width=60, height=38, corner_radius=CONTROL_RADIUS,
-                      fg_color='transparent', border_width=1, border_color=BORDER_HOVER,
-                      hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-                      command=self._open_dest_folder).pack(side='left', padx=(6, 0))
+        row1 = FlatFrame(input_frame, bg_token=BG_SECTION)
+        row1.pack(fill='x', padx=_px(self, 20),
+                   pady=(_px(self, 14), _px(self, 5)))
+        _native_cell_label(
+            row1, T('save_location'), width=86, height=38,
+            bg_token=BG_SECTION, color=TEXT_SEC, size=11, bold=True).pack(
+                side='left')
+        self._dest_var = tk.StringVar(value=self._dest)
+        dest_box, _dest_entry = _native_entry_box(
+            row1, var=self._dest_var, height=38, parent_bg=BG_SECTION,
+            bg_token=BG_INPUT, size=11)
+        dest_box.pack(side='left', fill='x', expand=True, padx=_px(self, 10))
+        _native_button(
+            row1, T('browse_folder'), self._pick_dest, width=72, height=38,
+            kind='secondary', bg_token=BG_SECTION, size=11,
+            text_color=TEXT_PRI).pack(side='left')
+        _native_button(
+            row1, T('open_btn'), self._open_dest_folder, width=60, height=38,
+            kind='secondary', bg_token=BG_SECTION, size=11,
+            text_color=TEXT_PRI).pack(side='left', padx=(_px(self, 6), 0))
 
-        # Download URL
-        row2 = ctk.CTkFrame(input_frame, fg_color='transparent')
-        row2.pack(fill='x', padx=20, pady=(0, 14))
-        ctk.CTkLabel(row2, text=T('url_label'), text_color=TEXT_SEC, width=86,
-                     font=(ui_font(), 11, 'bold'), anchor='w').pack(side='left')
-        self._dl_url_var = ctk.StringVar(value=self._url_input)
-        url_entry = ctk.CTkEntry(
-            row2, textvariable=self._dl_url_var, height=38,
-            corner_radius=CONTROL_RADIUS, fg_color=BG_INPUT,
-            border_color=BORDER, border_width=1,
-            text_color=TEXT_PRI, font=(ui_font(), 12))
-        ctk.CTkButton(
-            row2, text=T('download_btn'), width=112, height=38,
-            corner_radius=CONTROL_RADIUS, fg_color=ACCENT, hover_color=ACCENT_HOVER,
-            text_color=WHITE, font=(ui_font(), 11, 'bold'),
-            command=self._download_url).pack(side='right')
-        url_entry.pack(side='left', fill='x', expand=True, padx=10)
+        row2 = FlatFrame(input_frame, bg_token=BG_SECTION)
+        row2.pack(fill='x', padx=_px(self, 20), pady=(0, _px(self, 14)))
+        _native_cell_label(
+            row2, T('url_label'), width=86, height=38,
+            bg_token=BG_SECTION, color=TEXT_SEC, size=11, bold=True).pack(
+                side='left')
+        self._dl_url_var = tk.StringVar(value=self._url_input)
+        _native_button(
+            row2, T('download_btn'), self._download_url, width=112,
+            height=38, kind='primary', bg_token=BG_SECTION, size=11,
+            bold=True, text_color=WHITE).pack(side='right')
+        url_box, url_entry = _native_entry_box(
+            row2, var=self._dl_url_var, height=38, parent_bg=BG_SECTION,
+            bg_token=BG_INPUT, size=12)
+        url_box.pack(side='left', fill='x', expand=True, padx=_px(self, 10))
         url_entry.bind('<Return>', lambda _event: self._download_url())
 
-        # Separator
-        ctk.CTkFrame(tab, height=1, fg_color=BORDER, corner_radius=0).pack(fill='x')
+        FlatFrame(tab, height=_px(self, 1), bg_token=BORDER).pack(fill='x')
 
         # ── Action bar ──────────────────────────────────────────────
-        bar = ctk.CTkFrame(tab, fg_color=BG_HEADER, corner_radius=0, height=106)
+        bar = FlatFrame(tab, height=_px(self, 106), bg_token=BG_HEADER)
         bar.pack(fill='x')
         bar.pack_propagate(False)
         bar.grid_columnconfigure(1, weight=1)
 
-        actions_left = ctk.CTkFrame(bar, fg_color='transparent')
-        actions_left.grid(row=0, column=0, padx=(16, 8), pady=10, sticky='w')
-        ctk.CTkButton(actions_left, text=T('download_all_btn'), width=126, height=38,
-                      corner_radius=CONTROL_RADIUS,
-                      fg_color='transparent', border_width=1, border_color=BORDER_HOVER,
-                      hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-                      command=self._download_all).pack(side='left')
-        local_actions = ctk.CTkFrame(bar, fg_color='transparent')
+        actions_left = FlatFrame(bar, bg_token=BG_HEADER)
+        actions_left.grid(row=0, column=0,
+                          padx=(_px(self, 16), _px(self, 8)),
+                          pady=_px(self, 10), sticky='w')
+        _native_button(
+            actions_left, T('download_all_btn'), self._download_all,
+            width=126, height=38, kind='secondary', bg_token=BG_HEADER,
+            size=11, text_color=TEXT_PRI).pack(side='left')
+        local_actions = FlatFrame(bar, bg_token=BG_HEADER)
         local_actions.grid(row=1, column=0, columnspan=3,
-                           padx=16, pady=(0, 10), sticky='w')
-        ctk.CTkButton(local_actions, text=T('subtitle_local_files'), width=150, height=38,
-                      corner_radius=CONTROL_RADIUS,
-                      fg_color='transparent', border_width=1, border_color=BORDER_HOVER,
-                      hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-                      command=self._subtitle_local_files).pack(side='left')
-        ctk.CTkButton(
-            local_actions, text=T('import_urls'), width=112, height=38,
-            corner_radius=CONTROL_RADIUS, fg_color='transparent',
-            border_width=1, border_color=BORDER_HOVER,
-            hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-            command=self._import_urls_file).pack(side='left', padx=(8, 0))
-        ctk.CTkButton(
-            local_actions, text=T('paste_urls'), width=104, height=38,
-            corner_radius=CONTROL_RADIUS, fg_color='transparent',
-            border_width=1, border_color=BORDER_HOVER,
-            hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-            command=self._paste_urls).pack(side='left', padx=(8, 0))
-        ctk.CTkButton(
-            local_actions, text=T('export_queue'), width=92, height=38,
-            corner_radius=CONTROL_RADIUS, fg_color='transparent',
-            border_width=1, border_color=BORDER_HOVER,
-            hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-            command=self._export_queue).pack(side='left', padx=(8, 0))
+                           padx=_px(self, 16), pady=(0, _px(self, 10)),
+                           sticky='w')
+        _native_button(
+            local_actions, T('subtitle_local_files'), self._subtitle_local_files,
+            width=150, height=38, kind='secondary', bg_token=BG_HEADER,
+            size=11, text_color=TEXT_PRI).pack(side='left')
+        _native_button(
+            local_actions, T('import_urls'), self._import_urls_file,
+            width=112, height=38, kind='secondary', bg_token=BG_HEADER,
+            size=11, text_color=TEXT_PRI).pack(side='left', padx=(_px(self, 8), 0))
+        _native_button(
+            local_actions, T('paste_urls'), self._paste_urls, width=104,
+            height=38, kind='secondary', bg_token=BG_HEADER, size=11,
+            text_color=TEXT_PRI).pack(side='left', padx=(_px(self, 8), 0))
+        _native_button(
+            local_actions, T('export_queue'), self._export_queue, width=92,
+            height=38, kind='secondary', bg_token=BG_HEADER, size=11,
+            text_color=TEXT_PRI).pack(side='left', padx=(_px(self, 8), 0))
 
-        speed = ctk.CTkFrame(bar, fg_color='transparent')
-        speed.grid(row=0, column=1, pady=10)
-        ctk.CTkLabel(speed, text=T('speed_limit'), text_color=TEXT_DIM,
-                     font=(ui_font(), 12)).pack(side='left', padx=(0, 8))
-        self._speed_var = ctk.StringVar(value=self._speed_label())
+        speed = FlatFrame(bar, bg_token=BG_HEADER)
+        speed.grid(row=0, column=1, pady=_px(self, 10))
+        _native_label(
+            speed, T('speed_limit'), color=TEXT_DIM, size=12,
+            bg_token=BG_HEADER).pack(side='left', padx=(0, _px(self, 8)))
+        self._speed_var = tk.StringVar(value=self._speed_label())
         from uav_downloader.ui.bandwidth import BandwidthControl
         self._toolbar_bandwidth = BandwidthControl(
-            speed, value=self._speed_mbps, command=self._on_speed_change)
+            speed, value=self._speed_mbps, command=self._on_speed_change,
+            bg_token=BG_HEADER)
         self._toolbar_bandwidth.pack(side='left')
 
-        destructive = ctk.CTkFrame(bar, fg_color='transparent')
-        destructive.grid(row=0, column=2, padx=(8, 16), pady=10, sticky='e')
-        ctk.CTkButton(destructive, text=T('pause_all'), width=88, height=38,
-                      corner_radius=CONTROL_RADIUS,
-                      fg_color='transparent', border_width=1,
-                      border_color=BORDER_HOVER,
-                      hover_color=BG_CARD_HOVER, text_color=WARNING,
-                      command=self._dlmgr.pause_all).pack(side='left')
-        ctk.CTkButton(destructive, text=T('cancel_all'), width=88, height=38,
-                      corner_radius=CONTROL_RADIUS,
-                      fg_color='transparent', border_width=1, border_color=BORDER_HOVER,
-                      hover_color=BG_CARD_HOVER, text_color=ERROR_C,
-                      command=self._cancel_all).pack(side='left', padx=(8, 0))
-        ctk.CTkButton(destructive, text=T('clear_list'), width=70, height=38,
-                      corner_radius=CONTROL_RADIUS,
-                      fg_color='transparent', border_width=1, border_color=BORDER_HOVER,
-                      hover_color=BG_CARD_HOVER, text_color=TEXT_SEC,
-                      command=self._clear_queue).pack(side='left', padx=(8, 0))
+        destructive = FlatFrame(bar, bg_token=BG_HEADER)
+        destructive.grid(row=0, column=2,
+                         padx=(_px(self, 8), _px(self, 16)),
+                         pady=_px(self, 10), sticky='e')
+        _native_button(
+            destructive, T('pause_all'), self._dlmgr.pause_all, width=88,
+            height=38, kind='secondary', bg_token=BG_HEADER, size=11,
+            text_color=WARNING).pack(side='left')
+        _native_button(
+            destructive, T('cancel_all'), self._cancel_all, width=88,
+            height=38, kind='secondary', bg_token=BG_HEADER, size=11,
+            text_color=ERROR_C).pack(side='left', padx=(_px(self, 8), 0))
+        _native_button(
+            destructive, T('clear_list'), self._clear_queue, width=70,
+            height=38, kind='secondary', bg_token=BG_HEADER, size=11,
+            text_color=TEXT_SEC).pack(side='left', padx=(_px(self, 8), 0))
 
-        # Separator under action bar
-        ctk.CTkFrame(tab, height=1, fg_color=BORDER, corner_radius=0).pack(fill='x')
+        FlatFrame(tab, height=_px(self, 1), bg_token=BORDER).pack(fill='x')
 
-        filter_bar = ctk.CTkFrame(
-            tab, fg_color=BG_SECTION, corner_radius=0, height=48)
+        filter_bar = FlatFrame(tab, height=_px(self, 48), bg_token=BG_SECTION)
         filter_bar.pack(fill='x')
         filter_bar.pack_propagate(False)
         self._dl_filter_labels = {
@@ -2590,32 +2695,32 @@ class ModernApp(ctk.CTk):
             'done': T('queue_filter_done'),
             'paused': T('queue_filter_paused'),
         }
-        self._dl_filter_var = ctk.StringVar(
+        self._dl_filter_var = tk.StringVar(
             value=self._dl_filter_labels[self._dl_filter])
-        ctk.CTkSegmentedButton(
+        self._dl_filter_control = FlatSegmented(
             filter_bar, values=list(self._dl_filter_labels.values()),
             variable=self._dl_filter_var,
-            command=self._on_download_filter_change,
-            height=32, corner_radius=CONTROL_RADIUS,
-            fg_color=BG_INPUT, selected_color=ACCENT,
-            selected_hover_color=ACCENT_HOVER,
-            unselected_color=BG_INPUT,
-            unselected_hover_color=BG_CARD_HOVER,
-            text_color=TEXT_PRI, font=(ui_font(), 12, 'bold')).pack(
-                side='left', padx=16, pady=8)
+            command=self._on_download_filter_change, height=32,
+            bg_token=BG_SECTION, size=12, bold=True)
+        self._dl_filter_control.pack(
+            side='left', padx=_px(self, 16), pady=_px(self, 8))
 
-        self._dl_search_var = ctk.StringVar(value=self._dl_query)
+        self._dl_search_var = tk.StringVar(value=self._dl_query)
         self._dl_search_var.trace_add('write', self._on_queue_search)
-        ctk.CTkButton(filter_bar, text='×', width=32, height=32, fg_color=BG_INPUT,
-                      hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-                      command=lambda: self._dl_search_var.set('')).pack(side='right', padx=(6, 16))
-        self._dl_search_entry = ctk.CTkEntry(
-            filter_bar, textvariable=self._dl_search_var, width=170, height=32,
-            fg_color=BG_INPUT, text_color=TEXT_PRI, border_color=BORDER)
-        self._dl_search_entry.pack(side='right')
-        self._dl_search_entry.bind('<Escape>', lambda _event: self._dl_search_var.set(''))
-        ctk.CTkLabel(filter_bar, text=T('queue_search'), text_color=TEXT_SEC,
-                     font=(ui_font(), 12)).pack(side='right', padx=8)
+        _native_button(
+            filter_bar, '×', lambda: self._dl_search_var.set(''), width=32,
+            height=32, kind='secondary', bg_token=BG_INPUT, size=13,
+            text_color=TEXT_PRI).pack(side='right',
+                                      padx=(_px(self, 6), _px(self, 16)))
+        search_box, self._dl_search_entry = _native_entry_box(
+            filter_bar, var=self._dl_search_var, width=170, height=32,
+            parent_bg=BG_SECTION, bg_token=BG_INPUT, size=11)
+        search_box.pack(side='right')
+        self._dl_search_entry.bind(
+            '<Escape>', lambda _event: self._dl_search_var.set(''))
+        _native_label(
+            filter_bar, T('queue_search'), color=TEXT_SEC, size=12,
+            bg_token=BG_SECTION).pack(side='right', padx=_px(self, 8))
 
         # ── Download list (native Treeview, one item per job) ───────
         self._dl_list = DownloadListView(
@@ -3249,7 +3354,7 @@ class ModernApp(ctk.CTk):
         # Responsive card density: 2 compact / 3 default / 4 wide.
         columns = max(2, self._grid_columns)
         try:
-            logical_width = self.winfo_width() / max(self._get_window_scaling(), 1.0)
+            logical_width = self.winfo_width() / max(_scale(self), 1.0)
         except Exception:
             logical_width = self.winfo_width()
         estimated_card_width = max(
@@ -3305,10 +3410,7 @@ class ModernApp(ctk.CTk):
             try:
                 if not label.winfo_exists():
                     return
-                if isinstance(label, ctk.CTkLabel):
-                    label.configure(text=T('no_thumbnail'), image=None)
-                else:
-                    label.configure(text=T('no_thumbnail'), image='')
+                label.configure(text=T('no_thumbnail'), image='')
             except Exception:
                 pass
 
@@ -3326,27 +3428,20 @@ class ModernApp(ctk.CTk):
                 try:
                     if not label.winfo_exists():
                         return
-                    if isinstance(label, ctk.CTkLabel):
-                        ctk_img = ctk.CTkImage(light_image=img, dark_image=img,
-                                               size=img.size)
-                        label.configure(image=ctk_img, text='')
-                        # Keep a reference on the widget so GC doesn't reclaim it
-                        label._ctk_img_ref = ctk_img
-                    else:
-                        from PIL import ImageTk
-                        disp = img
-                        try:
-                            scale = _scale(label)
-                        except Exception:
-                            scale = 1.0
-                        if abs(scale - 1.0) > 0.01:
-                            disp = img.resize(
-                                (max(1, int(round(img.width * scale))),
-                                 max(1, int(round(img.height * scale)))),
-                                Image.LANCZOS)
-                        photo = ImageTk.PhotoImage(disp, master=label)
-                        label.configure(image=photo, text='')
-                        label._native_img_ref = photo
+                    from PIL import ImageTk
+                    disp = img
+                    try:
+                        scale = _scale(label)
+                    except Exception:
+                        scale = 1.0
+                    if abs(scale - 1.0) > 0.01:
+                        disp = img.resize(
+                            (max(1, int(round(img.width * scale))),
+                             max(1, int(round(img.height * scale)))),
+                            Image.LANCZOS)
+                    photo = ImageTk.PhotoImage(disp, master=label)
+                    label.configure(image=photo, text='')
+                    label._native_img_ref = photo
                 except Exception:
                     pass
             self._ui(_apply, gen=build_gen)
@@ -3372,20 +3467,16 @@ class ModernApp(ctk.CTk):
 
     def _style_card_widget(self, w, is_sel: bool):
         card = w.get('card') if isinstance(w, dict) else None
-        if card is not None and hasattr(card, 'set_selected'):
+        if card is None:
+            card = w
+        if hasattr(card, 'set_selected'):
             card.set_selected(is_sel)
             return
-        card.configure(
-            fg_color=ACCENT_DIM if is_sel else BG_CARD,
-            border_width=2 if is_sel else 1,
-            border_color=ACCENT if is_sel else BORDER_CARD)
-        w['sel_btn'].configure(
-            text=('✓ ' + T('selected')) if is_sel else T('select'),
-            fg_color=ACCENT if is_sel else 'transparent',
-            border_width=0 if is_sel else 1,
-            hover_color=ACCENT_HOVER if is_sel else BG_CARD_HOVER,
-            text_color=WHITE if is_sel else TEXT_PRI,
-            font=(ui_font(), 12, 'bold') if is_sel else (ui_font(), 10))
+        # Fallback for lightweight stand-ins without a native card widget.
+        if hasattr(card, 'configure'):
+            card.configure(
+                bg_token=ACCENT_DIM if is_sel else BG_CARD,
+                border_token=ACCENT if is_sel else BORDER_CARD)
 
     def _toggle_select(self, url: str):
         if url in self._selected_urls:
@@ -3670,33 +3761,36 @@ class ModernApp(ctk.CTk):
             pass
 
         catalog = Hanime1Browser.filter_catalog()
-        popup = ctk.CTkToplevel(self)
+        popup = tk.Toplevel(self)
         self._hanime_filter_popup = popup
         popup.title(T('hanime_filter_title'))
-        popup.geometry('900x720')
-        popup.minsize(760, 560)
+        popup.geometry(f'{_px(popup, 900)}x{_px(popup, 720)}')
+        popup.minsize(_px(popup, 760), _px(popup, 560))
         popup.transient(self)
-        popup.configure(fg_color=BG_DARK)
+        popup.configure(bg=resolve(BG_DARK))
         popup.grid_columnconfigure(0, weight=1)
         popup.grid_rowconfigure(2, weight=1)
 
-        header = ctk.CTkFrame(popup, fg_color=BG_CARD, corner_radius=0)
+        header = FlatFrame(popup, bg_token=BG_CARD)
         header.grid(row=0, column=0, sticky='ew')
-        ctk.CTkLabel(
-            header, text=T('hanime_filter_title'), text_color=TEXT_PRI,
-            font=(ui_font(), 18, 'bold')).pack(
-                anchor='w', padx=22, pady=(18, 4))
-        ctk.CTkLabel(
-            header, text=T('hanime_filter_desc'), text_color=TEXT_DIM,
-            font=(ui_font(), 12), justify='left', wraplength=840).pack(
-                anchor='w', padx=22, pady=(0, 16))
+        _native_label(
+            header, T('hanime_filter_title'), color=TEXT_PRI, size=18,
+            bold=True, bg_token=BG_CARD).pack(
+                anchor='w', padx=_px(popup, 22),
+                pady=(_px(popup, 18), _px(popup, 4)))
+        _native_label(
+            header, T('hanime_filter_desc'), color=TEXT_DIM, size=12,
+            bg_token=BG_CARD, wrap=840, justify='left').pack(
+                anchor='w', padx=_px(popup, 22),
+                pady=(0, _px(popup, 16)))
 
-        fields = ctk.CTkFrame(
-            popup, fg_color=BG_CARD, corner_radius=CARD_RADIUS,
-            border_width=1, border_color=BORDER_CARD)
-        fields.grid(row=1, column=0, padx=18, pady=(16, 6), sticky='ew')
+        fields = Card(popup, bg_token=BG_CARD, border_token=BORDER_CARD)
+        fields.grid(row=1, column=0, padx=_px(popup, 18),
+                    pady=(_px(popup, 16), _px(popup, 6)), sticky='ew')
         for column in (1, 3):
             fields.grid_columnconfigure(column, weight=1)
+        for column in (0, 2):
+            fields.grid_columnconfigure(column, minsize=_px(popup, 116))
 
         any_value = T('hanime_filter_any')
         state = self._hanime_filter_state
@@ -3708,39 +3802,34 @@ class ModernApp(ctk.CTk):
         duration_var = tk.StringVar(value=state.get('duration') or any_value)
 
         def add_entry(row, column, label_key, variable):
-            ctk.CTkLabel(
-                fields, text=T(label_key), text_color=TEXT_SEC,
-                font=(ui_font(), 12, 'bold'), anchor='w').grid(
-                    row=row, column=column, padx=(14, 8), pady=7,
-                    sticky='w')
-            entry = ctk.CTkEntry(
-                fields, textvariable=variable, height=34,
-                corner_radius=CONTROL_RADIUS, fg_color=BG_INPUT,
-                border_color=BORDER, border_width=1,
-                text_color=TEXT_PRI, font=(ui_font(), 12))
-            entry.grid(
-                row=row, column=column + 1, padx=(0, 14), pady=7,
-                sticky='ew')
+            _native_cell_label(
+                fields, T(label_key), width=110, height=34,
+                bg_token=BG_CARD, color=TEXT_SEC, size=12, bold=True).grid(
+                    row=row, column=column,
+                    padx=(_px(fields, 12), _px(fields, 8)),
+                    pady=_px(fields, 7), sticky='w')
+            box, entry = _native_entry_box(
+                fields, var=variable, height=34, parent_bg=BG_CARD,
+                bg_token=BG_INPUT, size=12)
+            box.grid(row=row, column=column + 1,
+                     padx=(0, _px(fields, 14)), pady=_px(fields, 7),
+                     sticky='ew')
             return entry
 
         def add_menu(row, column, label_key, variable, values):
-            ctk.CTkLabel(
-                fields, text=T(label_key), text_color=TEXT_SEC,
-                font=(ui_font(), 12, 'bold'), anchor='w').grid(
-                    row=row, column=column, padx=(14, 8), pady=7,
-                    sticky='w')
-            menu = ctk.CTkOptionMenu(
-                fields, variable=variable, values=[any_value, *values],
-                height=34, corner_radius=CONTROL_RADIUS,
-                fg_color=BG_INPUT, button_color=BORDER_HOVER,
-                button_hover_color=ACCENT, text_color=TEXT_PRI,
-                dropdown_fg_color=BG_CARD,
-                dropdown_hover_color=BG_CARD_HOVER,
-                dropdown_text_color=TEXT_PRI,
-                font=(ui_font(), 11), dropdown_font=(ui_font(), 11))
-            menu.grid(
-                row=row, column=column + 1, padx=(0, 14), pady=7,
-                sticky='ew')
+            _native_cell_label(
+                fields, T(label_key), width=110, height=34,
+                bg_token=BG_CARD, color=TEXT_SEC, size=12, bold=True).grid(
+                    row=row, column=column,
+                    padx=(_px(fields, 12), _px(fields, 8)),
+                    pady=_px(fields, 7), sticky='w')
+            menu = FlatDropdown(
+                fields, values=[any_value, *values], variable=variable,
+                width=200, height=34, parent_bg=BG_CARD, bg_token=BG_INPUT,
+                size=11)
+            menu.grid(row=row, column=column + 1,
+                      padx=(0, _px(fields, 14)), pady=_px(fields, 7),
+                      sticky='ew')
             return menu
 
         query_entry = add_entry(
@@ -3754,35 +3843,32 @@ class ModernApp(ctk.CTk):
         add_menu(2, 0, 'hanime_filter_duration', duration_var,
                  list(catalog['durations']))
 
-        tags_card = ctk.CTkFrame(
-            popup, fg_color=BG_CARD, corner_radius=CARD_RADIUS,
-            border_width=1, border_color=BORDER_CARD)
-        tags_card.grid(row=2, column=0, padx=18, pady=6, sticky='nsew')
+        tags_card = Card(popup, bg_token=BG_CARD, border_token=BORDER_CARD)
+        tags_card.grid(row=2, column=0, padx=_px(popup, 18),
+                       pady=_px(popup, 6), sticky='nsew')
         tags_card.grid_columnconfigure(0, weight=1)
         tags_card.grid_rowconfigure(1, weight=1)
 
-        tags_header = ctk.CTkFrame(tags_card, fg_color='transparent')
-        tags_header.grid(row=0, column=0, padx=12, pady=(10, 6), sticky='ew')
-        ctk.CTkLabel(
-            tags_header, text=T('hanime_filter_tags'), text_color=TEXT_PRI,
-            font=(ui_font(), 12, 'bold')).pack(side='left')
-        selected_count = ctk.CTkLabel(
-            tags_header, text='', text_color=ACCENT,
-            font=(ui_font(), 11, 'bold'))
-        selected_count.pack(side='left', padx=(10, 0))
+        tags_header = FlatFrame(tags_card, bg_token=BG_CARD)
+        tags_header.grid(row=0, column=0, padx=_px(popup, 12),
+                         pady=(_px(popup, 10), _px(popup, 6)), sticky='ew')
+        _native_label(
+            tags_header, T('hanime_filter_tags'), color=TEXT_PRI, size=12,
+            bold=True, bg_token=BG_CARD).pack(side='left')
+        selected_count = _native_label(
+            tags_header, '', color=ACCENT, size=11, bold=True,
+            bg_token=BG_CARD)
+        selected_count.pack(side='left', padx=(_px(popup, 10), 0))
         tag_search_var = tk.StringVar()
-        ctk.CTkEntry(
-            tags_header, textvariable=tag_search_var,
-            placeholder_text=T('hanime_filter_tag_search'), width=260,
-            height=32, corner_radius=CONTROL_RADIUS, fg_color=BG_INPUT,
-            border_color=BORDER, border_width=1, text_color=TEXT_PRI,
-            font=(ui_font(), 12)).pack(side='right')
+        tag_search_box, _tag_search_entry = _native_entry_box(
+            tags_header, var=tag_search_var, width=260, height=32,
+            parent_bg=BG_CARD, bg_token=BG_INPUT, size=12,
+            placeholder=T('hanime_filter_tag_search'))
+        tag_search_box.pack(side='right')
 
-        tag_scroll = ScrollableFrame(
-            tags_card, fg_color='transparent', corner_radius=0,
-            scrollbar_button_color=BORDER,
-            scrollbar_button_hover_color=BORDER_HOVER)
-        tag_scroll.grid(row=1, column=0, padx=8, pady=(0, 8), sticky='nsew')
+        tag_scroll = NativeScrollArea(tags_card, bg_token=BG_CARD)
+        tag_scroll.grid(row=1, column=0, padx=_px(popup, 8),
+                        pady=(0, _px(popup, 8)), sticky='nsew')
 
         selected_tags = set(state.get('tags') or ())
         tag_vars = {
@@ -3818,8 +3904,7 @@ class ModernApp(ctk.CTk):
         def render_tags(*_args):
             render_after[0] = None
             needle = tag_search_var.get().strip().casefold()
-            for child in tag_scroll.winfo_children():
-                child.destroy()
+            tag_scroll.clear()
             for group_id, tags in tag_groups:
                 visible = [
                     tag for tag in tags
@@ -3828,32 +3913,35 @@ class ModernApp(ctk.CTk):
                 ]
                 if not visible:
                     continue
-                group = ctk.CTkFrame(
-                    tag_scroll, fg_color=BG_SECTION, corner_radius=8,
-                    border_width=1, border_color=BORDER_CARD)
-                group.pack(fill='x', padx=3, pady=4)
-                ctk.CTkLabel(
+                group = Card(
+                    tag_scroll.content, bg_token=BG_SECTION,
+                    border_token=BORDER_CARD)
+                group.pack(fill='x', padx=_px(popup, 3), pady=_px(popup, 4))
+                tag_scroll.register(group)
+                _native_label(
                     group,
                     text=(T(group_key[group_id]) if group_id in group_key
                           else T('hanime_filter_other_tags')),
-                    text_color=TEXT_SEC,
-                    font=(ui_font(), 12, 'bold')).pack(
-                        anchor='w', padx=10, pady=(8, 4))
-                grid = ctk.CTkFrame(group, fg_color='transparent')
-                grid.pack(fill='x', padx=8, pady=(0, 8))
+                    color=TEXT_SEC, size=12, bold=True,
+                    bg_token=BG_SECTION).pack(
+                        anchor='w', padx=_px(popup, 10),
+                        pady=(_px(popup, 8), _px(popup, 4)))
+                grid = FlatFrame(group, bg_token=BG_SECTION)
+                grid.pack(fill='x', padx=_px(popup, 8),
+                          pady=(0, _px(popup, 8)))
+                tag_scroll.register(grid)
                 for column in range(3):
                     grid.grid_columnconfigure(column, weight=1)
                 for index, tag in enumerate(visible):
-                    ctk.CTkCheckBox(
+                    chk = FlatCheckbutton(
                         grid, text=tag, variable=tag_vars[tag],
-                        height=26, checkbox_width=17, checkbox_height=17,
-                        corner_radius=4, border_width=1,
-                        fg_color=ACCENT, hover_color=ACCENT_HOVER,
-                        border_color=BORDER_HOVER, checkmark_color=WHITE,
-                        text_color=TEXT_SEC, font=(ui_font(), 11),
-                        command=update_selected_count).grid(
-                            row=index // 3, column=index % 3, sticky='w',
-                            padx=6, pady=2)
+                        command=update_selected_count,
+                        bg_token=BG_SECTION, text_color=TEXT_SEC,
+                        size=11, box=17, height=26)
+                    tag_scroll.register(chk)
+                    chk.grid(row=index // 3, column=index % 3, sticky='w',
+                             padx=_px(popup, 6), pady=_px(popup, 2))
+            tag_scroll.enable_mousewheel()
 
         def schedule_render(*_args):
             if render_after[0] is not None:
@@ -3867,7 +3955,7 @@ class ModernApp(ctk.CTk):
         render_tags()
         update_selected_count()
 
-        footer = ctk.CTkFrame(popup, fg_color=BG_CARD, corner_radius=0)
+        footer = FlatFrame(popup, bg_token=BG_CARD)
         footer.grid(row=3, column=0, sticky='ew')
 
         def close_popup():
@@ -3906,26 +3994,22 @@ class ModernApp(ctk.CTk):
             close_popup()
             self._apply_hanime_filter_state()
 
-        ctk.CTkButton(
-            footer, text=T('hanime_filter_apply'), width=116, height=38,
-            corner_radius=CONTROL_RADIUS, fg_color=ACCENT,
-            hover_color=ACCENT_HOVER, text_color=WHITE,
-            font=(ui_font(), 12, 'bold'), command=apply_filter).pack(
-                side='right', padx=(8, 18), pady=12)
-        ctk.CTkButton(
-            footer, text=T('hanime_filter_reset'), width=92, height=38,
-            corner_radius=CONTROL_RADIUS, fg_color='transparent',
-            border_width=1, border_color=BORDER_HOVER,
-            hover_color=BG_CARD_HOVER, text_color=TEXT_PRI,
-            font=(ui_font(), 12), command=clear_form).pack(
-                side='right', pady=12)
-        ctk.CTkButton(
-            footer, text=T('st_calendar_cancel'), width=92, height=38,
-            corner_radius=CONTROL_RADIUS, fg_color='transparent',
-            border_width=1, border_color=BORDER,
-            hover_color=BG_CARD_HOVER, text_color=TEXT_SEC,
-            font=(ui_font(), 12), command=close_popup).pack(
-                side='right', padx=(0, 8), pady=12)
+        _native_button(
+            footer, T('hanime_filter_apply'), apply_filter, width=116,
+            height=38, kind='primary', bg_token=BG_CARD, size=12, bold=True,
+            text_color=WHITE).pack(
+                side='right', padx=(_px(popup, 8), _px(popup, 18)),
+                pady=_px(popup, 12))
+        _native_button(
+            footer, T('hanime_filter_reset'), clear_form, width=92, height=38,
+            kind='secondary', bg_token=BG_CARD, size=12,
+            text_color=TEXT_PRI).pack(
+                side='right', pady=_px(popup, 12))
+        _native_button(
+            footer, T('st_calendar_cancel'), close_popup, width=92, height=38,
+            kind='secondary', bg_token=BG_CARD, size=12,
+            text_color=TEXT_SEC).pack(
+                side='right', padx=(0, _px(popup, 8)), pady=_px(popup, 12))
 
         popup.protocol('WM_DELETE_WINDOW', close_popup)
         query_entry.focus_set()
@@ -4082,89 +4166,94 @@ class ModernApp(ctk.CTk):
         if not ordered:
             self._status_lbl.configure(text=T('selection_preview_empty'))
             return
-        popup = ctk.CTkToplevel(self)
+        popup = tk.Toplevel(self)
         popup.title(T('selection_preview_title'))
-        popup.geometry('760x620')
-        popup.minsize(620, 460)
+        popup.geometry(f'{_px(popup, 760)}x{_px(popup, 620)}')
+        popup.minsize(_px(popup, 620), _px(popup, 460))
         popup.transient(self)
-        popup.configure(fg_color=BG_DARK)
+        popup.configure(bg=resolve(BG_DARK))
 
-        header = ctk.CTkFrame(popup, fg_color=BG_SECTION, corner_radius=0)
+        header = FlatFrame(popup, bg_token=BG_SECTION)
         header.pack(fill='x')
-        ctk.CTkLabel(
-            header, text=T('selection_preview_title'), text_color=TEXT_PRI,
-            font=(ui_font(), 17, 'bold')).pack(
-                anchor='w', padx=20, pady=(16, 2))
-        ctk.CTkLabel(
-            header, text=T('selection_preview_desc', count=len(ordered)),
-            text_color=TEXT_DIM, font=(ui_font(), 12)).pack(
-                anchor='w', padx=20, pady=(0, 14))
+        _native_label(
+            header, T('selection_preview_title'), color=TEXT_PRI, size=17,
+            bold=True, bg_token=BG_SECTION).pack(
+                anchor='w', padx=_px(popup, 20),
+                pady=(_px(popup, 16), _px(popup, 2)))
+        _native_label(
+            header, T('selection_preview_desc', count=len(ordered)),
+            color=TEXT_DIM, size=12, bg_token=BG_SECTION).pack(
+                anchor='w', padx=_px(popup, 20), pady=(0, _px(popup, 14)))
 
-        options = ctk.CTkFrame(popup, fg_color=BG_CARD)
-        options.pack(fill='x', padx=16, pady=12)
-        resolution_var = ctk.StringVar(value=self._resolution_label())
-        template_var = ctk.StringVar(value=config.get_filename_template())
-        ctk.CTkLabel(
-            options, text=T('selection_preview_resolution'),
-            text_color=TEXT_SEC, font=(ui_font(), 12, 'bold')).grid(
-                row=0, column=0, padx=(14, 8), pady=12, sticky='w')
-        ctk.CTkOptionMenu(
+        options = Card(popup, bg_token=BG_CARD, border_token=BORDER_CARD)
+        options.pack(fill='x', padx=_px(popup, 16), pady=_px(popup, 12))
+        resolution_var = tk.StringVar(value=self._resolution_label())
+        template_var = tk.StringVar(value=config.get_filename_template())
+        _native_label(
+            options, T('selection_preview_resolution'), color=TEXT_SEC,
+            size=12, bold=True, bg_token=BG_CARD).grid(
+                row=0, column=0,
+                padx=(_px(popup, 14), _px(popup, 8)),
+                pady=_px(popup, 12), sticky='w')
+        resolution_menu = FlatDropdown(
             options, values=self._resolution_values(),
             variable=resolution_var, width=140, height=32,
-            fg_color=BG_INPUT, button_color=BORDER_HOVER,
-            button_hover_color=ACCENT,
-            dropdown_fg_color=BG_CARD).grid(
-                row=0, column=1, padx=(0, 18), pady=12, sticky='w')
-        ctk.CTkLabel(
-            options, text=T('selection_preview_template'),
-            text_color=TEXT_SEC, font=(ui_font(), 12, 'bold')).grid(
-                row=0, column=2, padx=(0, 8), pady=12, sticky='w')
-        template_entry = ctk.CTkEntry(
-            options, textvariable=template_var, height=32,
-            fg_color=BG_INPUT, border_color=BORDER,
-            text_color=TEXT_PRI)
-        template_entry.grid(
-            row=0, column=3, padx=(0, 14), pady=12, sticky='ew')
+            parent_bg=BG_CARD, bg_token=BG_INPUT, size=11)
+        resolution_menu.grid(
+            row=0, column=1, padx=(0, _px(popup, 18)),
+            pady=_px(popup, 12), sticky='w')
+        _native_label(
+            options, T('selection_preview_template'), color=TEXT_SEC,
+            size=12, bold=True, bg_token=BG_CARD).grid(
+                row=0, column=2, padx=(0, _px(popup, 8)),
+                pady=_px(popup, 12), sticky='w')
+        template_box, _template_entry = _native_entry_box(
+            options, var=template_var, height=32, parent_bg=BG_CARD,
+            bg_token=BG_INPUT, size=11)
+        template_box.grid(
+            row=0, column=3, padx=(0, _px(popup, 14)),
+            pady=_px(popup, 12), sticky='ew')
         options.grid_columnconfigure(3, weight=1)
 
-        listing = ScrollableFrame(
-            popup, fg_color=BG_DARK, corner_radius=0,
-            scrollbar_button_color=BORDER)
-        listing.pack(fill='both', expand=True, padx=16)
+        listing = NativeScrollArea(popup, bg_token=BG_DARK)
+        listing.pack(fill='both', expand=True, padx=_px(popup, 16))
         choices = {
-            url: ctk.BooleanVar(value=True) for url in ordered
+            url: tk.BooleanVar(value=True) for url in ordered
         }
         for url in ordered[:200]:
             video = self._selected_videos.get(url, {})
             enabled = choices[url]
-            row = ctk.CTkFrame(
-                listing, fg_color=BG_CARD, corner_radius=8,
-                border_width=1, border_color=BORDER_CARD)
-            row.pack(fill='x', pady=4)
-            ctk.CTkCheckBox(
-                row, text='', variable=enabled, width=24,
-                fg_color=ACCENT, hover_color=ACCENT_HOVER).pack(
-                    side='left', padx=(12, 6), pady=10)
-            labels = ctk.CTkFrame(row, fg_color='transparent')
-            labels.pack(side='left', fill='x', expand=True, pady=8)
+            row = Card(listing.content, bg_token=BG_CARD,
+                       border_token=BORDER_CARD)
+            row.pack(fill='x', pady=_px(popup, 4))
+            FlatCheckbutton(
+                row, text='', variable=enabled, bg_token=BG_CARD,
+                box=17, height=26, width=24).pack(
+                    side='left', padx=(_px(popup, 12), _px(popup, 6)),
+                    pady=_px(popup, 10))
+            labels = FlatFrame(row, bg_token=BG_CARD)
+            labels.pack(side='left', fill='x', expand=True,
+                        pady=_px(popup, 8))
             title = str(video.get('title') or url.rstrip('/').split('/')[-1])
-            ctk.CTkLabel(
-                labels, text=title, text_color=TEXT_PRI,
-                font=(ui_font(), 12, 'bold'), anchor='w').pack(fill='x')
-            ctk.CTkLabel(
+            _native_label(
+                labels, title, color=TEXT_PRI, size=12, bold=True,
+                bg_token=BG_CARD, anchor='w').pack(fill='x', anchor='w')
+            _native_label(
                 labels,
                 text=f'{site_name(url)} · {video_code(url, title)} · {url}',
-                text_color=TEXT_DIM, font=('Consolas', 8),
-                anchor='w').pack(fill='x', pady=(2, 0))
+                color=TEXT_DIM, size=8, bg_token=BG_CARD, family='Consolas',
+                anchor='w').pack(fill='x', anchor='w',
+                                 pady=(_px(popup, 2), 0))
         if len(ordered) > 200:
-            ctk.CTkLabel(
-                listing,
+            _native_label(
+                listing.content,
                 text=T('selection_preview_more', count=len(ordered) - 200),
-                text_color=TEXT_DIM, font=(ui_font(), 12)).pack(
-                    anchor='w', padx=12, pady=10)
+                color=TEXT_DIM, size=12, bg_token=BG_DARK).pack(
+                    anchor='w', padx=_px(popup, 12), pady=_px(popup, 10))
+        listing.enable_mousewheel()
 
-        footer = ctk.CTkFrame(popup, fg_color=BG_HEADER, corner_radius=0)
-        footer.pack(fill='x', pady=(12, 0))
+        footer = FlatFrame(popup, bg_token=BG_HEADER)
+        footer.pack(fill='x', pady=(_px(popup, 12), 0))
 
         def _commit(download):
             keep = {url for url, variable in choices.items() if variable.get()}
@@ -4191,32 +4280,28 @@ class ModernApp(ctk.CTk):
                 self._add_selected_to_queue(resolution, template)
             popup.destroy()
 
-        ctk.CTkButton(
-            footer, text=T('selection_preview_cancel'), width=96,
-            height=36, fg_color='transparent', border_width=1,
-            border_color=BORDER_HOVER, hover_color=BG_CARD_HOVER,
-            text_color=TEXT_SEC, command=popup.destroy).pack(
-                side='left', padx=16, pady=12)
+        _native_button(
+            footer, T('selection_preview_cancel'), popup.destroy, width=96,
+            height=36, kind='secondary', bg_token=BG_HEADER, size=11,
+            text_color=TEXT_SEC).pack(
+                side='left', padx=_px(popup, 16), pady=_px(popup, 12))
         secondary_text = (
             T('selection_preview_add') if start_download
             else T('selection_preview_download'))
         secondary_action = (False if start_download else True)
-        ctk.CTkButton(
-            footer, text=secondary_text, width=132, height=36,
-            fg_color='transparent', border_width=1,
-            border_color=BORDER_HOVER, hover_color=BG_CARD_HOVER,
-            text_color=TEXT_PRI,
-            command=lambda: _commit(secondary_action)).pack(
-                side='right', padx=(0, 8), pady=12)
+        _native_button(
+            footer, secondary_text, lambda: _commit(secondary_action),
+            width=132, height=36, kind='secondary', bg_token=BG_HEADER,
+            size=11, text_color=TEXT_PRI).pack(
+                side='right', padx=(0, _px(popup, 8)), pady=_px(popup, 12))
         primary_text = (
             T('selection_preview_download') if start_download
             else T('selection_preview_add'))
-        ctk.CTkButton(
-            footer, text=primary_text, width=142, height=36,
-            fg_color=ACCENT, hover_color=ACCENT_HOVER,
-            text_color=WHITE,
-            command=lambda: _commit(start_download)).pack(
-                side='right', padx=(0, 8), pady=12)
+        _native_button(
+            footer, primary_text, lambda: _commit(start_download), width=142,
+            height=36, kind='primary', bg_token=BG_HEADER, size=11,
+            bold=True, text_color=WHITE).pack(
+                side='right', padx=(0, _px(popup, 8)), pady=_px(popup, 12))
         popup.grab_set()
         popup.focus_force()
 
@@ -5283,8 +5368,8 @@ def gui_modern_main(url: str = '', dest: str = 'download', lang: str = 'en'):
         if not app._is_closing:
             app.mainloop()
     except tk.TclError:
-        # CTk.mainloop calls update() while styling the Windows titlebar.
-        # A legitimate close handled during that update destroys the root.
+        # A legitimate close triggered during startup callbacks can destroy the
+        # root before the mainloop becomes ready.
         if not app._is_closing:
             raise
     _crumb("gui_modern_main: mainloop returned (normal exit)")

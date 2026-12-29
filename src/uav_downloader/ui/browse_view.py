@@ -18,189 +18,14 @@ import tkinter.font as tkfont
 from uav_downloader.i18n.locales import T, ui_font
 from uav_downloader.ui.settings_view import (
     AppearanceModeTracker, CanvasButton, FlatDropdown, FlatEntry, FlatFrame,
-    SlimScrollbar, ThemedLabel, _mode, _px, _round_rect_points, px_font, resolve,
+    NativeScrollArea, SlimScrollbar, ThemedLabel, _mode, _px,
+    _round_rect_points, px_font, resolve,
 )
 from uav_downloader.ui.theme import (
     ACCENT, ACCENT_DIM, ACCENT_HOVER, BG_CARD, BG_CARD_HOVER, BG_DARK,
     BG_HEADER, BG_INPUT, BG_SECTION, BG_SIDEBAR, BORDER, BORDER_CARD,
     TEXT_DIM, TEXT_PRI, TEXT_SEC, WHITE,
 )
-
-try:  # CustomTkinter >= 5
-    from customtkinter.windows.widgets.appearance_mode.appearance_mode_tracker import (
-        AppearanceModeTracker as _CTkAppearanceTracker,
-    )
-except Exception:  # pragma: no cover
-    _CTkAppearanceTracker = AppearanceModeTracker
-
-
-# ── theme-aware scroll area ──────────────────────────────────────────
-class NativeScrollArea(tk.Frame):
-    """Canvas + plain Frame scroller with a thin auto-hiding scrollbar."""
-
-    def __init__(self, master, *, bg_token=BG_DARK, width=None,
-                 scrollbar_padx=(0, 4), scrollbar_pady=10):
-        self._bg_token = bg_token
-        self._themed = []
-        self._appearance_cb = None
-        opts = {}
-        if width is not None:
-            opts['width'] = _px(master, width)
-        super().__init__(master, bg=resolve(bg_token), highlightthickness=0,
-                         bd=0, **opts)
-        if width is not None:
-            self.pack_propagate(False)
-        mode = _mode()
-        bg = resolve(bg_token, mode)
-        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0,
-                                width=1, height=1)
-        self.canvas.pack(side='left', fill='both', expand=True)
-        self.scrollbar = SlimScrollbar(self, command=self.canvas.yview,
-                                       bg_token=bg_token)
-        self.scrollbar.pack(
-            side='right', fill='y',
-            padx=tuple(_px(self, value) for value in scrollbar_padx),
-            pady=_px(self, scrollbar_pady))
-        self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        self.content = tk.Frame(self.canvas, bg=bg, highlightthickness=0, bd=0)
-        self._win = self.canvas.create_window((0, 0), window=self.content,
-                                              anchor='nw')
-        self.content.bind('<Configure>', self._on_content_configure)
-        self.canvas.bind('<Configure>', self._on_canvas_configure)
-        self._bind_wheel(self.canvas)
-        self._bind_wheel(self.content)
-        if _CTkAppearanceTracker is not None:
-            try:
-                self._appearance_cb = self._on_appearance_changed
-                _CTkAppearanceTracker.add(self._appearance_cb, self)
-            except Exception:
-                self._appearance_cb = None
-
-    # scroll plumbing
-    def _on_content_configure(self, _event=None):
-        try:
-            self.canvas.configure(
-                scrollregion=(0, 0, self.content.winfo_reqwidth(),
-                              self.content.winfo_height()))
-        except tk.TclError:
-            pass
-
-    def _on_canvas_configure(self, event):
-        try:
-            self.canvas.itemconfigure(self._win, width=event.width)
-        except tk.TclError:
-            pass
-
-    def _on_appearance_changed(self, _mode_name=None):
-        try:
-            self.after_idle(self.apply_theme)
-        except tk.TclError:
-            pass
-
-    def _bind_wheel(self, widget):
-        if getattr(widget, '_uav_native_wheel', False):
-            return
-        try:
-            widget._uav_native_wheel = True
-            widget.bind('<MouseWheel>', self._on_wheel, add='+')
-            widget.bind('<Button-4>', self._on_wheel, add='+')
-            widget.bind('<Button-5>', self._on_wheel, add='+')
-        except tk.TclError:
-            pass
-
-    def _on_wheel(self, event):
-        try:
-            num = getattr(event, 'num', None)
-            if num == 4:
-                step = -3
-            elif num == 5:
-                step = 3
-            else:
-                delta = getattr(event, 'delta', 0)
-                if not delta:
-                    return None
-                if sys.platform == 'darwin':
-                    step = -2 * delta
-                elif abs(delta) >= 120:
-                    step = -int(delta / 120) * 3
-                else:
-                    step = -3 if delta > 0 else 3
-            self.canvas.yview_scroll(int(step), 'units')
-        except tk.TclError:
-            pass
-        return 'break'
-
-    def enable_mousewheel(self):
-        """Bind wheel events on freshly rebuilt content children."""
-        stack = [self.content]
-        while stack:
-            parent = stack.pop()
-            try:
-                children = parent.winfo_children()
-            except tk.TclError:
-                continue
-            for child in children:
-                if isinstance(child, tk.Menu):
-                    continue
-                self._bind_wheel(child)
-                stack.append(child)
-
-    def register(self, widget):
-        self._themed.append(widget)
-        return widget
-
-    def clear(self, *, reset_scroll=True):
-        content = getattr(self, 'content', None)
-        if content is not None:
-            for w in content.winfo_children():
-                try:
-                    w.destroy()
-                except tk.TclError:
-                    pass
-        alive = []
-        for w in self._themed:
-            try:
-                if w.winfo_exists():
-                    alive.append(w)
-            except tk.TclError:
-                pass
-        self._themed = alive
-        if reset_scroll:
-            try:
-                self.canvas.yview_moveto(0)
-            except tk.TclError:
-                pass
-
-    def apply_theme(self):
-        mode = _mode()
-        bg = resolve(self._bg_token, mode)
-        try:
-            tk.Frame.configure(self, bg=bg)
-            self.canvas.configure(bg=bg)
-            self.content.configure(bg=bg)
-            self.scrollbar.apply_theme()
-        except tk.TclError:
-            return
-        alive = []
-        for widget in list(self._themed):
-            try:
-                if not widget.winfo_exists():
-                    continue
-                widget.apply_theme()
-                alive.append(widget)
-            except tk.TclError:
-                pass
-        self._themed = alive
-
-    def destroy(self):
-        if self._appearance_cb is not None and _CTkAppearanceTracker is not None:
-            try:
-                _CTkAppearanceTracker.remove(self._appearance_cb)
-            except Exception:
-                pass
-            self._appearance_cb = None
-        super().destroy()
-
 
 # ── browse-specific widgets ──────────────────────────────────────────
 class FlatSegmented(tk.Canvas):
@@ -741,12 +566,11 @@ class BrowseView(tk.Frame):
                      height=30, kind='secondary', bg_token=BG_HEADER,
                      size=13).pack(side='left', padx=_px(nav_inner, 3))
 
-        if _CTkAppearanceTracker is not None:
-            try:
-                self._appearance_cb = self._on_appearance_changed
-                _CTkAppearanceTracker.add(self._appearance_cb, self)
-            except Exception:
-                self._appearance_cb = None
+        try:
+            self._appearance_cb = self._on_appearance_changed
+            AppearanceModeTracker.add(self._appearance_cb, self)
+        except Exception:
+            self._appearance_cb = None
 
     # ── theme registry ──────────────────────────────────────────────
     def register(self, widget):
@@ -794,9 +618,9 @@ class BrowseView(tk.Frame):
         self._themed = alive
 
     def destroy(self):
-        if self._appearance_cb is not None and _CTkAppearanceTracker is not None:
+        if self._appearance_cb is not None:
             try:
-                _CTkAppearanceTracker.remove(self._appearance_cb)
+                AppearanceModeTracker.remove(self._appearance_cb)
             except Exception:
                 pass
             self._appearance_cb = None
