@@ -67,8 +67,18 @@ def _treeview_list():
     root.update()
     assert actions == [('retry', rows[0]['url'])], actions
 
+    # Reordering rows (e.g. a job changes state and moves between priority
+    # buckets) must keep an already-loaded thumbnail instead of silently
+    # dropping it when the Treeview rows are re-inserted.
+    rows = [rows[1], rows[0]]
+    view.sync(rows, hidden=0)
+    root.update()
+    assert list(tree.get_children()) == [r['url'] for r in rows]
+    assert view._tree.item(rows[1]['url'], 'image'), 'thumbnail lost on reorder'
+    assert len(thumbs) == 1, 'thumbnail should not be requested twice'
+
     # Filter change (different order / subset) rebuilds rows natively.
-    rows = [rows[2], rows[1]]
+    rows = [rows[1]]
     view.sync(rows, hidden=0)
     root.update()
     assert list(tree.get_children()) == [r['url'] for r in rows]

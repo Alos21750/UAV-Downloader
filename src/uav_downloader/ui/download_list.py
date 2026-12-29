@@ -192,6 +192,9 @@ class DownloadListView(tk.Frame):
         self._tree.insert(
             '', 'end', iid=row['url'], values=row['values'],
             tags=(self._tag_for(state),))
+        photo = self._photos.get(row['url'])
+        if photo is not None:
+            self._tree.item(row['url'], image=photo)
         self._rows[row['url']] = (tuple(row['values']), state)
         self._maybe_thumbnail(row)
 
