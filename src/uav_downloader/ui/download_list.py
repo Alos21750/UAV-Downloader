@@ -24,6 +24,13 @@ from uav_downloader.ui.theme import (
     color_for_mode,
 )
 
+try:  # CustomTkinter >= 5
+    from customtkinter.windows.widgets.appearance_mode.appearance_mode_tracker import (
+        AppearanceModeTracker,
+    )
+except Exception:  # pragma: no cover - very old / restructured CTk
+    AppearanceModeTracker = None
+
 
 def _mode() -> str:
     return 'light' if ctk.get_appearance_mode() == 'Light' else 'dark'
@@ -72,29 +79,9 @@ class DownloadListView(tk.Frame):
         self._state_colors = state_colors or {}
         self._mode = mode
         self._tag_names: dict[str, str] = {}
+        self._appearance_cb = None
 
-        style = ttk.Style(self)
-        if style.theme_use() != 'clam':
-            style.theme_use('clam')
-        style.configure(
-            'DL.Treeview', background=background, fieldbackground=background,
-            foreground=color_for_mode(TEXT_PRI, mode), rowheight=46,
-            font=(ui_font(), 10), borderwidth=0, relief='flat', indent=0)
-        style.layout('DL.Treeview', [('Treeview.treearea', {'sticky': 'nswe'})])
-        style.configure(
-            'DL.Treeview.Heading', background=color_for_mode(BG_SECTION, mode),
-            foreground=color_for_mode(TEXT_SEC, mode),
-            font=(ui_font(), 10, 'bold'), relief='flat', borderwidth=0,
-            padding=(6, 5))
-        style.map(
-            'DL.Treeview',
-            background=[('selected', color_for_mode(ACCENT_DIM, mode))],
-            foreground=[('selected', color_for_mode(TEXT_PRI, mode))])
-        style.configure(
-            'DL.Vertical.TScrollbar',
-            background=color_for_mode(BORDER, mode), troughcolor=background,
-            bordercolor=background, arrowcolor=color_for_mode(TEXT_SEC, mode),
-            relief='flat')
+        self._configure_style(mode)
 
         self._tree = ttk.Treeview(
             self, columns=[c[0] for c in self._COLUMNS],
@@ -137,6 +124,74 @@ class DownloadListView(tk.Frame):
         self._tree.bind('<Button-1>', self._on_click)
         self._tree.bind('<Double-1>', self._on_double_click)
         self._tree.bind('<Button-3>', self._on_context_menu)
+        if AppearanceModeTracker is not None:
+            try:
+                self._appearance_cb = self._on_appearance_changed
+                AppearanceModeTracker.add(self._appearance_cb, self)
+            except Exception:
+                self._appearance_cb = None
+
+    # ── Theme ───────────────────────────────────────────────────────
+    def _configure_style(self, mode):
+        background = color_for_mode(BG_DARK, mode)
+        style = ttk.Style(self)
+        if style.theme_use() != 'clam':
+            style.theme_use('clam')
+        style.configure(
+            'DL.Treeview', background=background, fieldbackground=background,
+            foreground=color_for_mode(TEXT_PRI, mode), rowheight=46,
+            font=(ui_font(), 10), borderwidth=0, relief='flat', indent=0)
+        style.layout('DL.Treeview', [('Treeview.treearea', {'sticky': 'nswe'})])
+        style.configure(
+            'DL.Treeview.Heading', background=color_for_mode(BG_SECTION, mode),
+            foreground=color_for_mode(TEXT_SEC, mode),
+            font=(ui_font(), 10, 'bold'), relief='flat', borderwidth=0,
+            padding=(6, 5))
+        style.map(
+            'DL.Treeview',
+            background=[('selected', color_for_mode(ACCENT_DIM, mode))],
+            foreground=[('selected', color_for_mode(TEXT_PRI, mode))])
+        style.configure(
+            'DL.Vertical.TScrollbar',
+            background=color_for_mode(BORDER, mode), troughcolor=background,
+            bordercolor=background, arrowcolor=color_for_mode(TEXT_SEC, mode),
+            relief='flat')
+
+    def _on_appearance_changed(self, _mode_name=None):
+        try:
+            self.after_idle(self.apply_theme)
+        except tk.TclError:
+            pass
+
+    def apply_theme(self):
+        mode = _mode()
+        background = color_for_mode(BG_DARK, mode)
+        try:
+            tk.Frame.configure(self, bg=background)
+            self._configure_style(mode)
+            tk.Label.configure(
+                self._footer, bg=background,
+                fg=color_for_mode(TEXT_DIM, mode))
+            tk.Label.configure(
+                self._empty, bg=background,
+                fg=color_for_mode(TEXT_DIM, mode))
+            for state, tag in self._tag_names.items():
+                token = self._state_colors.get(state, TEXT_SEC)
+                self._tree.tag_configure(
+                    tag, foreground=color_for_mode(token, mode))
+            self._tree.configure(style='DL.Treeview')
+            self._mode = mode
+        except tk.TclError:
+            pass
+
+    def destroy(self):
+        if self._appearance_cb is not None and AppearanceModeTracker is not None:
+            try:
+                AppearanceModeTracker.remove(self._appearance_cb)
+            except Exception:
+                pass
+            self._appearance_cb = None
+        super().destroy()
 
     # ── Data reconciliation ─────────────────────────────────────────
     def sync(self, rows: list[dict], *, hidden: int = 0,

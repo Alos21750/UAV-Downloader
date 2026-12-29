@@ -89,6 +89,27 @@ def _treeview_list():
     root.update()
     assert list(tree.get_children()) == []
     assert view._empty.winfo_ismapped()
+
+    # Appearance mode changes re-theme the native Treeview, headings,
+    # scrollbar and labels instead of leaving a dark block in light mode.
+    from tkinter import ttk
+    from uav_downloader.ui.theme import BG_DARK, BG_SECTION, color_for_mode
+    original = ctk.get_appearance_mode()
+    try:
+        for target, mode in (("Light", "light"), ("Dark", "dark")):
+            ctk.set_appearance_mode(target)
+            for _ in range(4):
+                root.update_idletasks()
+                root.update()
+            style = ttk.Style(root)
+            assert view.cget('bg') == color_for_mode(BG_DARK, mode)
+            assert view._footer.cget('bg') == color_for_mode(BG_DARK, mode)
+            assert view._empty.cget('bg') == color_for_mode(BG_DARK, mode)
+            assert style.lookup('DL.Treeview', 'background') == color_for_mode(BG_DARK, mode)
+            assert style.lookup('DL.Treeview.Heading', 'background') == color_for_mode(BG_SECTION, mode)
+    finally:
+        ctk.set_appearance_mode(original.lower())
+        root.update_idletasks()
     root.destroy()
 
 
