@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tkinter as tk
+from tkinter import ttk
 
 
 def _treeview_list():
@@ -51,8 +52,12 @@ def _treeview_list():
     assert view._footer.winfo_ismapped()
     assert thumbs == [(rows[0]['url'], 'https://img/0', 'MissAV')]
 
+    from uav_downloader.ui.settings_view import _px
     view.set_thumbnail(rows[0]['url'], Image.new('RGB', (160, 90), 'red'))
     assert rows[0]['url'] in view._photos
+    assert view._photos[rows[0]['url']].width() == _px(view, 80)
+    assert view._photos[rows[0]['url']].height() == _px(view, 45)
+    assert int(ttk.Style(root).lookup('DL.Treeview', 'rowheight')) == _px(view, 76)
 
     # One changed progress cell is written back in place.
     rows[1] = row(1, progress='55%')
@@ -92,7 +97,6 @@ def _treeview_list():
 
     # Appearance mode changes re-theme the native Treeview, headings,
     # scrollbar and labels instead of leaving a dark block in light mode.
-    from tkinter import ttk
     from uav_downloader.ui.theme import BG_DARK, BG_SECTION, color_for_mode
     original = ctk.get_appearance_mode()
     try:

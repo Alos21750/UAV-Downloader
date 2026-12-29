@@ -16,9 +16,10 @@ import tkinter as tk
 from tkinter import ttk
 
 import customtkinter as ctk
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
-from uav_downloader.i18n.locales import T, ui_font
+from uav_downloader.i18n.locales import T
+from uav_downloader.ui.settings_view import _px, px_font
 from uav_downloader.ui.theme import (
     ACCENT_DIM, BORDER, BG_DARK, BG_SECTION, TEXT_DIM, TEXT_PRI, TEXT_SEC,
     color_for_mode,
@@ -87,13 +88,14 @@ class DownloadListView(tk.Frame):
             self, columns=[c[0] for c in self._COLUMNS],
             show='tree headings', style='DL.Treeview', selectmode='browse')
         self._tree.heading('#0', text='')
-        self._tree.column('#0', width=92, minwidth=92, stretch=False,
-                          anchor='center')
+        self._tree.column('#0', width=_px(self, 96), minwidth=_px(self, 96),
+                          stretch=False, anchor='center')
         for name, width, minwidth, anchor, stretch in self._COLUMNS:
             self._tree.heading(
                 name, text=T(self._HEADING_KEYS[name])
                 if name in self._HEADING_KEYS else '', anchor=anchor)
-            self._tree.column(name, width=width, minwidth=minwidth,
+            self._tree.column(name, width=_px(self, width),
+                              minwidth=_px(self, minwidth),
                               anchor=anchor, stretch=stretch)
         self._tree.grid(row=0, column=0, sticky='nsew')
         self._scrollbar = ttk.Scrollbar(
@@ -106,14 +108,14 @@ class DownloadListView(tk.Frame):
 
         self._footer = tk.Label(
             self, text='', bg=background,
-            fg=color_for_mode(TEXT_DIM, mode), font=(ui_font(), 10),
+            fg=color_for_mode(TEXT_DIM, mode), font=px_font(self, 10),
             anchor='w')
         self._footer.grid(row=1, column=0, columnspan=2, sticky='ew',
-                          padx=12, pady=(2, 8))
+                          padx=_px(self, 12), pady=(_px(self, 2), _px(self, 8)))
         self._footer.grid_remove()
         self._empty = tk.Label(
             self, text='', bg=background,
-            fg=color_for_mode(TEXT_DIM, mode), font=(ui_font(), 12),
+            fg=color_for_mode(TEXT_DIM, mode), font=px_font(self, 12),
             justify='center')
 
         self._order: list[str] = []
@@ -139,14 +141,14 @@ class DownloadListView(tk.Frame):
             style.theme_use('clam')
         style.configure(
             'DL.Treeview', background=background, fieldbackground=background,
-            foreground=color_for_mode(TEXT_PRI, mode), rowheight=46,
-            font=(ui_font(), 10), borderwidth=0, relief='flat', indent=0)
+            foreground=color_for_mode(TEXT_PRI, mode), rowheight=_px(self, 76),
+            font=px_font(self, 12), borderwidth=0, relief='flat', indent=0)
         style.layout('DL.Treeview', [('Treeview.treearea', {'sticky': 'nswe'})])
         style.configure(
             'DL.Treeview.Heading', background=color_for_mode(BG_SECTION, mode),
             foreground=color_for_mode(TEXT_SEC, mode),
-            font=(ui_font(), 10, 'bold'), relief='flat', borderwidth=0,
-            padding=(6, 5))
+            font=px_font(self, 11, bold=True), relief='flat', borderwidth=0,
+            padding=(_px(self, 8), _px(self, 6)))
         style.map(
             'DL.Treeview',
             background=[('selected', color_for_mode(ACCENT_DIM, mode))],
@@ -277,7 +279,8 @@ class DownloadListView(tk.Frame):
         if url not in self._rows:
             return
         try:
-            photo = ImageTk.PhotoImage(image.resize((80, 45)))
+            size = (_px(self, 80), _px(self, 45))
+            photo = ImageTk.PhotoImage(image.resize(size, Image.LANCZOS))
             self._photos[url] = photo
             self._tree.item(url, image=photo)
         except tk.TclError:
