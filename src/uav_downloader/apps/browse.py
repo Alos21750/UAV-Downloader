@@ -1672,6 +1672,8 @@ class ModernApp(tk.Tk):
         self._jable_categories_cache = None
         self._jable_categories_cached_at = 0.0
         self._jable_categories_fetching = False
+        self._site_page_cache: dict[str, dict] = {}
+        self._site_prefetch_started = False
         self._current_base_url = ''
         self._page = 1
         self._has_next = True
@@ -2388,6 +2390,8 @@ class ModernApp(tk.Tk):
             self._jable_categories_cache = None
             self._jable_categories_cached_at = 0.0
             self._jable_categories_fetching = False
+            self._site_page_cache = {}
+            self._site_prefetch_started = False
             self._selected_urls.clear()
             self._selected_videos.clear()
             self._selected_source_subtitle_evidence.clear()
@@ -3232,6 +3236,10 @@ class ModernApp(tk.Tk):
                 self._cat_menu.configure(values=names)
                 if current in names and self._cat_var.get() != current:
                     self._cat_var.set(current)
+                site_cache = getattr(self, '_site_page_cache', None)
+                if site_cache and 'JableTV' in site_cache:
+                    site_cache['JableTV']['categories'] = [
+                        dict(c) for c in fetched]
 
             self._ui(_apply, gen=my_gen)
 
@@ -3385,6 +3393,200 @@ class ModernApp(tk.Tk):
         self._status_lbl.configure(
             text=(T('mirrors_blocked') if blocked else
                   self._browse_empty_message or T('status_ready')))
+        self._remember_site_page()
+        self._start_site_prefetch()
+
+    _SITE_PAGE_TTL = 1800.0
+
+    def _fast_site_categories(self, site_key):
+        browser = SITES[site_key]['browser']
+        if site_key == 'JableTV':
+            cache = getattr(self, '_jable_categories_cache', None)
+            if cache:
+                return [dict(c) for c in cache]
+            return self._static_site_categories(browser)
+        if site_key == 'MissAV':
+            return browser.fetch_categories(lang=T('missav_lang'))
+        if site_key == 'SupJav':
+            return browser.fetch_categories(lang=T('supjav_lang'))
+        return browser.fetch_categories()
+
+    def _lookup_cached_site(self, site_key):
+        cache = getattr(self, '_site_page_cache', None)
+        if not cache:
+            return None
+        entry = cache.get(site_key)
+        if entry is None:
+            return None
+        age = time.monotonic() - float(entry.get('stored_at', 0.0) or 0.0)
+        if age > self._SITE_PAGE_TTL:
+            cache.pop(site_key, None)
+            return None
+        return entry
+
+    def _remember_site_page(self):
+        cache = getattr(self, '_site_page_cache', None)
+        if cache is None:
+            return
+        try:
+            cat_name = self._cat_var.get()
+        except Exception:
+            cat_name = ''
+        try:
+            search_text = self._search_var.get()
+        except Exception:
+            search_text = ''
+        try:
+            status_text = self._status_lbl.cget('text')
+        except Exception:
+            status_text = ''
+        hanime_state = getattr(self, '_hanime_filter_state', None) or {}
+        cache[self._site_key] = {
+            'videos': [dict(v) for v in getattr(self, '_videos', [])],
+            'categories': [dict(c) for c in getattr(self, '_categories', [])],
+            'current_base_url': getattr(self, '_current_base_url', ''),
+            'page': getattr(self, '_page', 1),
+            'last_loaded_page': getattr(self, '_last_loaded_page', 1),
+            'has_next': bool(getattr(self, '_has_next', True)),
+            'blocked': bool(getattr(self, '_browse_blocked', False)),
+            'empty_message': getattr(self, '_browse_empty_message', '') or '',
+            'cat_name': cat_name,
+            'search_text': search_text,
+            'status_text': status_text or T('status_ready'),
+            'hanime_state': {
+                k: hanime_state.get(k, (() if k == 'tags' else ''))
+                for k in ('query', 'genre', 'sort', 'date', 'duration', 'tags')
+            },
+            'stored_at': time.monotonic(),
+        }
+
+    def _restore_cached_site(self, entry):
+        self._categories = [dict(c) for c in entry.get('categories', [])]
+        names = [c['name'] for c in self._categories]
+        try:
+            self._cat_menu.configure(values=names)
+        except (AttributeError, tk.TclError):
+            pass
+        cat_name = entry.get('cat_name')
+        if cat_name:
+            try:
+                self._cat_var.set(cat_name)
+            except (AttributeError, tk.TclError):
+                pass
+        self._current_base_url = entry.get('current_base_url', '') or ''
+        self._page = int(entry.get('page', 1) or 1)
+        self._last_loaded_page = int(
+            entry.get('last_loaded_page', self._page) or self._page)
+        self._has_next = bool(entry.get('has_next', True))
+        self._browse_blocked = bool(entry.get('blocked', False))
+        self._browse_empty_message = entry.get('empty_message', '') or ''
+        saved_state = entry.get('hanime_state') or {}
+        self._hanime_filter_state = {
+            k: saved_state.get(k, (() if k == 'tags' else ''))
+            for k in ('query', 'genre', 'sort', 'date', 'duration', 'tags')
+        }
+        try:
+            self._search_var.set(entry.get('search_text', '') or '')
+        except (AttributeError, tk.TclError):
+            pass
+        self._videos = [dict(v) for v in entry.get('videos', [])]
+        self._refresh_grid()
+        try:
+            self._page_lbl.configure(text=T('page_n', n=self._page))
+        except (AttributeError, tk.TclError):
+            pass
+        status = entry.get('status_text')
+        if not status:
+            status = (T('mirrors_blocked') if self._browse_blocked else
+                      self._browse_empty_message or T('status_ready'))
+        try:
+            self._status_lbl.configure(text=status)
+        except (AttributeError, tk.TclError):
+            pass
+        self._refresh_hanime_filter_button()
+
+    def _start_site_prefetch(self):
+        if getattr(self, '_site_prefetch_started', False):
+            return
+        if getattr(self, '_is_closing', True):
+            return
+        self._site_prefetch_started = True
+        gen = getattr(self, '_build_gen', 0)
+
+        def _worker():
+            time.sleep(0.3)
+            for site_key in SITES:
+                if (getattr(self, '_is_closing', True)
+                        or gen != getattr(self, '_build_gen', 0)):
+                    return
+                if site_key == getattr(self, '_site_key', None):
+                    continue
+                try:
+                    self._prefetch_site(site_key, gen)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _prefetch_site(self, site_key, gen):
+        if (getattr(self, '_is_closing', True)
+                or gen != getattr(self, '_build_gen', 0)):
+            return
+        if site_key == getattr(self, '_site_key', None):
+            return
+        cache = getattr(self, '_site_page_cache', None)
+        if cache is None or site_key in cache:
+            return
+        cats = self._fast_site_categories(site_key)
+        if not cats:
+            return
+        browser = SITES[site_key]['browser']
+        base = cats[0]['url']
+        if site_key == 'JableTV':
+            url = f'{base.rstrip("/")}/?from=1'
+        else:
+            url = browser.page_url(base, 1)
+        try:
+            data = fetch_page_data(browser, url, cancel_check=lambda: (
+                getattr(self, '_is_closing', True)
+                or gen != getattr(self, '_build_gen', 0)))
+        except (MirrorsBlockedError, concurrent.futures.CancelledError):
+            return
+        if (getattr(self, '_is_closing', True)
+                or gen != getattr(self, '_build_gen', 0)):
+            return
+        error = data.get('error', '')
+        videos = data.get('videos') or []
+        if error or not videos:
+            return
+
+        def _store():
+            if (getattr(self, '_is_closing', True)
+                    or gen != getattr(self, '_build_gen', 0)):
+                return
+            site_cache = getattr(self, '_site_page_cache', None)
+            if site_cache is None or site_key in site_cache:
+                return
+            site_cache[site_key] = {
+                'videos': [dict(v) for v in videos],
+                'categories': [dict(c) for c in cats],
+                'current_base_url': base,
+                'page': 1,
+                'last_loaded_page': 1,
+                'has_next': bool(videos) and getattr(videos, 'has_next', True),
+                'blocked': False,
+                'empty_message': '',
+                'cat_name': cats[0]['name'],
+                'search_text': '',
+                'status_text': T('status_ready'),
+                'hanime_state': {
+                    'query': '', 'genre': '', 'sort': '', 'date': '',
+                    'duration': '', 'tags': (),
+                },
+                'stored_at': time.monotonic(),
+            }
+
+        self._ui(_store, gen=gen)
 
     def _video_version_badge(self, url: str, title: str):
         url_l = (url or '').lower()
@@ -4093,9 +4295,19 @@ class ModernApp(tk.Tk):
 
     def _on_site_change(self, val):
         self._site_key = val
+        self._page_req += 1
         self._reset_hanime_filter_state()
         self._sync_hanime_filter_button_visibility()
         self._categories.clear()
+        self._selected_urls.clear()
+        self._selected_videos.clear()
+        self._selected_source_subtitle_evidence.clear()
+        self._update_selection_count()
+        self._rebuild_sidebar()
+        cached = self._lookup_cached_site(val)
+        if cached is not None:
+            self._restore_cached_site(cached)
+            return
         # Give immediate visual feedback instead of leaving the previous
         # site's cards on screen while the new site's first request is in
         # flight.
@@ -4108,11 +4320,6 @@ class ModernApp(tk.Tk):
             except tk.TclError:
                 pass
         self._refresh_grid()
-        self._selected_urls.clear()
-        self._selected_videos.clear()
-        self._selected_source_subtitle_evidence.clear()
-        self._update_selection_count()
-        self._rebuild_sidebar()
         self._load_categories()
 
     def _on_cat_change(self, val):
