@@ -25,7 +25,7 @@ import customtkinter as ctk
 from uav_downloader.ui.scroll import ScrollableFrame
 from uav_downloader.ui.download_list import DownloadListView
 from uav_downloader.ui.browse_view import BrowseView, FlatFrame, LinkButton, VideoCard
-from uav_downloader.ui.settings_view import ThemedLabel, _scale, px_font
+from uav_downloader.ui.settings_view import ThemedLabel, _px, _scale, px_font
 import requests
 from PIL import Image
 
@@ -3242,7 +3242,7 @@ class ModernApp(ctk.CTk):
                 content, text=msg, text_color=TEXT_DIM, bg_token=BG_DARK,
                 font=px_font(content, 14))
             self._grid_scroll.register(empty_lbl)
-            empty_lbl.pack(pady=40)
+            empty_lbl.pack(pady=_px(content, 40))
             self._grid_scroll.enable_mousewheel()
             return
 
@@ -3264,7 +3264,8 @@ class ModernApp(ctk.CTk):
             if i % columns == 0:
                 row_frame = FlatFrame(content, bg_token=BG_DARK)
                 self._grid_scroll.register(row_frame)
-                row_frame.pack(fill='x', padx=14, pady=7)
+                row_frame.pack(fill='x', padx=_px(content, 14),
+                               pady=_px(content, 7))
 
             url = v.get('url', '')
             title = v.get('title', '')
@@ -3284,7 +3285,8 @@ class ModernApp(ctk.CTk):
                 on_toggle=self._toggle_select,
                 on_preview=self._preview_video)
             self._grid_scroll.register(card)
-            card.pack(side='left', padx=7, pady=7, fill='x', expand=True)
+            card.pack(side='left', padx=_px(row_frame, 7), pady=_px(row_frame, 7),
+                      fill='x', expand=True)
             self._card_widgets[url] = {'card': card, 'sel_btn': card.sel_btn}
 
             if thumb_url:
@@ -4023,18 +4025,20 @@ class ModernApp(ctk.CTk):
             content, text=T('sidebar_title'), text_color=ACCENT,
             bg_token=BG_SIDEBAR, font=px_font(content, 14, True))
         area.register(title)
-        title.pack(anchor='w', padx=14, pady=(14, 10))
+        title.pack(anchor='w', padx=_px(content, 14),
+                   pady=(_px(content, 14), _px(content, 10)))
 
         divider = FlatFrame(content, bg_token=BORDER, height=1)
         area.register(divider)
-        divider.pack(fill='x', padx=8, pady=(0, 6))
+        divider.pack(fill='x', padx=_px(content, 8),
+                     pady=(0, _px(content, 6)))
 
         if self._site_key != 'JableTV':
             note = ThemedLabel(
                 content, text=T('tags_jable_only'), text_color=TEXT_DIM,
                 bg_token=BG_SIDEBAR, font=px_font(content, 12))
             area.register(note)
-            note.pack(pady=20)
+            note.pack(pady=_px(content, 20))
             area.enable_mousewheel()
             return
 
@@ -4052,7 +4056,7 @@ class ModernApp(ctk.CTk):
                 bg_token=BG_SIDEBAR, hover_token=BG_CARD_HOVER,
                 text_color=TEXT_SEC, size=12, bold=True, height=30)
             area.register(hdr)
-            hdr.pack(fill='x', padx=6, pady=1)
+            hdr.pack(fill='x', padx=_px(content, 6), pady=_px(content, 1))
 
             if expanded:
                 for name, slug in tag_list:
@@ -4065,7 +4069,7 @@ class ModernApp(ctk.CTk):
                         bg_token=BG_SIDEBAR, hover_token=BG_CARD_HOVER,
                         text_color=TEXT_SEC, size=12, bold=False, height=26)
                     area.register(btn)
-                    btn.pack(fill='x', padx=(18, 6), pady=0)
+                    btn.pack(fill='x', padx=(_px(content, 18), _px(content, 6)), pady=0)
         area.enable_mousewheel()
 
     def _toggle_group(self, group: str):

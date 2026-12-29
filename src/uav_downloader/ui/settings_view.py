@@ -414,8 +414,10 @@ class FlatDropdown(tk.Frame):
         self.grid_propagate(False)
         self._text_lbl = tk.Label(self, anchor='w', bd=0, padx=0, pady=0)
         self._arrow_lbl = tk.Label(self, text='▾', bd=0, padx=0, pady=0)
-        self._arrow_lbl.pack(side='right', padx=(4, 9))
-        self._text_lbl.pack(side='left', fill='both', expand=True, padx=(10, 0))
+        self._arrow_lbl.pack(side='right',
+                             padx=(_px(self, 4), _px(self, 9)))
+        self._text_lbl.pack(side='left', fill='both', expand=True,
+                            padx=(_px(self, 10), 0))
         for w in (self, self._text_lbl, self._arrow_lbl):
             w.bind('<Button-1>', self._open_menu)
             w.bind('<Enter>', self._on_enter)
@@ -741,10 +743,12 @@ class NativeBandwidthControl(tk.Frame):
                                 size=12, width=4)
         self._arrow = tk.Label(self._box, text='▾', bd=0, padx=0, pady=0,
                                cursor='hand2')
-        self._arrow.pack(side='right', padx=(2, 7))
-        self._entry.pack(side='left', fill='both', expand=True, padx=(7, 0))
+        self._arrow.pack(side='right',
+                         padx=(_px(self, 2), _px(self, 7)))
+        self._entry.pack(side='left', fill='both', expand=True,
+                         padx=(_px(self, 7), 0))
         self._unit = tk.Label(self, text='MB/s', bd=0, padx=0, pady=0)
-        self._unit.pack(side='left', padx=(6, 0))
+        self._unit.pack(side='left', padx=(_px(self, 6), 0))
         self._entry.bind('<Return>', self.commit, add='+')
         self._entry.bind('<FocusOut>', self.commit, add='+')
         self._arrow.bind('<Button-1>', self._open_presets)
@@ -848,7 +852,8 @@ class SettingsView(tk.Frame):
         self.canvas.pack(side='left', fill='both', expand=True)
         self.scrollbar = SlimScrollbar(self, command=self.canvas.yview,
                                        bg_token=bg_token)
-        self.scrollbar.pack(side='right', fill='y', padx=(0, 4), pady=10)
+        self.scrollbar.pack(side='right', fill='y', padx=(0, _px(self, 4)),
+                            pady=_px(self, 10))
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.content = tk.Frame(self.canvas, bg=bg, highlightthickness=0, bd=0)
         self._win = self.canvas.create_window((0, 0), window=self.content,

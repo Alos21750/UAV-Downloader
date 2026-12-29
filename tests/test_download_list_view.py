@@ -97,7 +97,11 @@ def _treeview_list():
 
     # Appearance mode changes re-theme the native Treeview, headings,
     # scrollbar and labels instead of leaving a dark block in light mode.
-    from uav_downloader.ui.theme import BG_CARD_HOVER, BG_DARK, BG_SECTION, color_for_mode
+    from uav_downloader.i18n.locales import T
+    from uav_downloader.ui.theme import (
+        BG_CARD, BG_CARD_HOVER, BG_DARK, BG_SECTION, BORDER_HOVER, TEXT_PRI,
+        color_for_mode,
+    )
     original = ctk.get_appearance_mode()
     try:
         for target, mode in (("Light", "light"), ("Dark", "dark")):
@@ -114,6 +118,24 @@ def _treeview_list():
             hover = [v for state, v in style.map('DL.Treeview.Heading', 'background')
                      if 'active' in str(state) or 'pressed' in str(state)]
             assert hover and all(v == color_for_mode(BG_CARD_HOVER, mode) for v in hover), hover
+            # The row context menu follows the active palette instead of
+            # popping up as a white default Tk menu in dark mode.
+            menu = view._build_context_menu('https://example.invalid/0')
+            try:
+                assert str(menu.cget('bg')) == color_for_mode(BG_CARD, mode)
+                assert str(menu.cget('fg')) == color_for_mode(TEXT_PRI, mode)
+                assert str(menu.cget('activebackground')) == color_for_mode(BG_CARD_HOVER, mode)
+                assert str(menu.cget('activeforeground')) == color_for_mode(TEXT_PRI, mode)
+                assert menu.entrycget(0, 'label') == T('dl_menu_default')
+            finally:
+                menu.destroy()
+            # The ttk scrollbar must scale with the rest of the native Tk
+            # controls and use the themed hover/pressed thumb colour.
+            assert int(float(style.lookup('DL.Vertical.TScrollbar', 'width'))) == _px(view, 14)
+            thumb_hover = [v for state, v in style.map('DL.Vertical.TScrollbar', 'background')
+                           if 'active' in str(state) or 'pressed' in str(state)]
+            assert thumb_hover and all(
+                v == color_for_mode(BORDER_HOVER, mode) for v in thumb_hover), thumb_hover
     finally:
         ctk.set_appearance_mode(original.lower())
         root.update_idletasks()

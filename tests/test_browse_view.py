@@ -66,6 +66,16 @@ def _browse_view_scenario():
     assert view.site_var.get() == "MissAV", view.site_var.get()
     assert calls[-1] == ("site", "MissAV"), calls
 
+    # Updating segmented values re-measures segments and the canvas request.
+    site_values = ["JableTV", "MissAV", "SupJav", "Hanime1", "Huangguo"]
+    view.site_menu.configure(values=["A", "A much longer site label"])
+    root.update_idletasks(); root.update()
+    assert len(view.site_menu._widths) == 2
+    assert int(float(view.site_menu.cget("width"))) == view.site_menu._total
+    assert view.site_menu._total == sum(view.site_menu._widths)
+    view.site_menu.configure(values=site_values)
+    root.update_idletasks(); root.update()
+
     # Category dropdown choose path (as refreshed by _update_cat_menu).
     view.cat_menu.configure(values=["Latest", "HD"])
     view.cat_menu._choose("HD")

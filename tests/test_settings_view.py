@@ -92,6 +92,10 @@ def _settings_view_scenario():
     root.update()
     assert var.get() == "Beta"
     assert calls[-1] == ("drop", "Beta")
+    # Internal paddings scale with DPI just like the widget's outer size.
+    arrow_gap = drop.winfo_width() - (
+        drop._arrow_lbl.winfo_x() + drop._arrow_lbl.winfo_width())
+    assert arrow_gap >= sv._px(drop, 8), arrow_gap
 
     # Switch toggles the BooleanVar and invokes its callback.
     switch._toggle()
@@ -108,6 +112,8 @@ def _settings_view_scenario():
     assert bw._value.get() == "5"
     bw.set_value(1.5)
     assert bw._value.get() == "1.5"
+    unit_gap = bw._unit.winfo_x() - (bw._box.winfo_x() + bw._box.winfo_width())
+    assert unit_gap >= sv._px(bw, 5), unit_gap
 
     # Appearance-mode callback re-themes the native widgets.
     original = ctk.get_appearance_mode()

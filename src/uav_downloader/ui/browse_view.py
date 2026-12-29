@@ -57,8 +57,10 @@ class NativeScrollArea(tk.Frame):
         self.canvas.pack(side='left', fill='both', expand=True)
         self.scrollbar = SlimScrollbar(self, command=self.canvas.yview,
                                        bg_token=bg_token)
-        self.scrollbar.pack(side='right', fill='y', padx=scrollbar_padx,
-                            pady=scrollbar_pady)
+        self.scrollbar.pack(
+            side='right', fill='y',
+            padx=tuple(_px(self, value) for value in scrollbar_padx),
+            pady=_px(self, scrollbar_pady))
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
         self.content = tk.Frame(self.canvas, bg=bg, highlightthickness=0, bd=0)
         self._win = self.canvas.create_window((0, 0), window=self.content,
@@ -227,6 +229,7 @@ class FlatSegmented(tk.Canvas):
         self.bind('<Button-1>', self._on_click)
         self.bind('<Motion>', self._on_motion)
         self.bind('<Leave>', self._on_leave)
+        self.bind('<Configure>', lambda _event: self._redraw())
         if variable is not None:
             try:
                 self._trace = variable.trace_add('write',
@@ -328,11 +331,22 @@ class FlatSegmented(tk.Canvas):
             return
         self._redraw()
 
+    def _recalc_widths(self):
+        font = tkfont.Font(root=self, family=ui_font(),
+                           size=-_px(self, self._size),
+                           weight='bold' if self._bold else 'normal')
+        pad = _px(self, 18)
+        self._widths = [max(_px(self, 36), int(font.measure(v)) + pad)
+                        for v in self._values]
+        self._total = max(1, sum(self._widths))
+
     def configure(self, cnf=None, **kw):
         values = kw.pop('values', None)
         if values is not None:
             self._values = list(values)
             self._hover = -1
+            self._recalc_widths()
+            kw['width'] = self._total
             self._redraw()
         if cnf is None and not kw:
             return tk.Canvas.configure(self)
@@ -443,7 +457,8 @@ class VideoCard(tk.Frame):
         self.thumb_holder = FlatFrame(self, bg_token=BG_SIDEBAR,
                                       height=_px(self, thumb_height))
         self.thumb_holder.pack_propagate(False)
-        self.thumb_holder.pack(fill='x', padx=10, pady=(10, 0))
+        self.thumb_holder.pack(fill='x', padx=_px(self, 10),
+                               pady=(_px(self, 10), 0))
         self.thumb_label = ThemedLabel(
             self.thumb_holder, text=loading_text, text_color=TEXT_DIM,
             bg_token=BG_SIDEBAR, font=px_font(self, 11), anchor='center',
@@ -454,20 +469,22 @@ class VideoCard(tk.Frame):
                 self.thumb_holder, text=f' {duration} ', bg='#000000',
                 fg='#FFFFFF', font=('Consolas', -_px(self, 9), 'bold'),
                 bd=0, padx=0, pady=0)
-            dur_lbl.place(relx=1.0, rely=1.0, anchor='se', x=-6, y=-6)
+            dur_lbl.place(relx=1.0, rely=1.0, anchor='se',
+                              x=-_px(self, 6), y=-_px(self, 6))
 
         # Title + optional version badge
         self.title_row = FlatFrame(self, bg_token=self._bg_token)
         # (13, 9) keeps the title baseline where CustomTkinter's default 28px
         # label height placed it, without forcing multi-line titles to clip.
-        self.title_row.pack(fill='x', padx=12, pady=(13, 9))
+        self.title_row.pack(fill='x', padx=_px(self, 12),
+                            pady=(_px(self, 13), _px(self, 9)))
         self._frames.append(self.title_row)
         if badge:
             badge_text, badge_color = badge
             tk.Label(
                 self.title_row, text=badge_text, bg=badge_color, fg='#FFFFFF',
                 font=px_font(self, 11, True), padx=_px(self, 4), pady=0,
-                bd=0).pack(side='left', padx=(0, 6), anchor='n')
+                bd=0).pack(side='left', padx=(0, _px(self, 6)), anchor='n')
         self.title_label = ThemedLabel(
             self.title_row, text=title, text_color=TEXT_PRI,
             bg_token=self._bg_token, font=px_font(self, 11),
@@ -476,7 +493,8 @@ class VideoCard(tk.Frame):
 
         # Bottom row: preview + select
         self.bottom = FlatFrame(self, bg_token=self._bg_token)
-        self.bottom.pack(fill='x', padx=12, pady=(0, 12))
+        self.bottom.pack(fill='x', padx=_px(self, 12),
+                         pady=(0, _px(self, 12)))
         self._frames.append(self.bottom)
         self.sel_btn = CanvasButton(
             self.bottom, text=(selected_text if selected else select_text),
@@ -489,7 +507,7 @@ class VideoCard(tk.Frame):
             self.bottom, text=preview_text, command=self._preview,
             width=112, height=30, kind='secondary', bg_token=self._bg_token,
             size=12)
-        self.preview_btn.pack(side='right', padx=(0, 6))
+        self.preview_btn.pack(side='right', padx=(0, _px(self, 6)))
 
         # Clickable card (clicking buttons must not double-toggle selection).
         for w in (self, self.thumb_holder, self.thumb_label):
@@ -570,12 +588,14 @@ class BrowseView(tk.Frame):
         top.pack(fill='x')
 
         filters = self._frame(top, bg_token=BG_SECTION)
-        filters.pack(fill='x', padx=20, pady=(10, 6))
+        filters.pack(fill='x', padx=_px(self, 20),
+                     pady=(_px(self, 10), _px(self, 6)))
         filters.grid_columnconfigure(1, weight=1)
         facets = self._frame(filters, bg_token=BG_SECTION)
         facets.grid(row=0, column=0, sticky='w')
         query = self._frame(filters, bg_token=BG_SECTION)
-        query.grid(row=0, column=1, sticky='ew', padx=(10, 0))
+        query.grid(row=0, column=1, sticky='ew',
+                   padx=(_px(filters, 10), 0))
 
         self.site_var = tk.StringVar(value=site_key)
         self.site_menu = self.register(FlatSegmented(
@@ -589,7 +609,7 @@ class BrowseView(tk.Frame):
             facets, values=[T('loading_browse')], variable=self.cat_var,
             command=on_cat_change, width=190, height=36,
             parent_bg=BG_SECTION, bg_token=BG_INPUT, size=11))
-        self.cat_menu.pack(side='left', padx=(10, 0))
+        self.cat_menu.pack(side='left', padx=(_px(facets, 10), 0))
 
         self.hanime_filter_box = self._frame(facets, bg_token=BG_SECTION)
         self.hanime_filter_btn = self._button(
@@ -612,7 +632,8 @@ class BrowseView(tk.Frame):
         self._button(query, T('search_btn'), on_search, width=76,
                      height=36, kind='primary', bg_token=BG_SECTION,
                      size=11, bold=True, text_color=WHITE).pack(side='right')
-        search_holder.pack(side='left', fill='x', expand=True, padx=(0, 8))
+        search_holder.pack(side='left', fill='x', expand=True,
+                           padx=(0, _px(query, 8)))
 
         # Measured control widths drive the responsive breakpoint without
         # rebuilding any inputs, mirroring the previous reflow logic.
@@ -628,14 +649,15 @@ class BrowseView(tk.Frame):
             compact = stacked
             query.grid(row=int(stacked), column=0 if stacked else 1,
                        columnspan=2 if stacked else 1, sticky='ew',
-                       padx=0 if stacked else (10, 0),
-                       pady=(6, 0) if stacked else 0)
+                       padx=0 if stacked else (_px(filters, 10), 0),
+                       pady=(_px(filters, 6), 0) if stacked else 0)
 
         filters.bind('<Configure>', reflow_filters, add='+')
         facets.bind('<Configure>', reflow_filters, add='+')
 
         actions = self._frame(top, bg_token=BG_SECTION)
-        actions.pack(fill='x', padx=20, pady=(0, 10))
+        actions.pack(fill='x', padx=_px(self, 20),
+                     pady=(0, _px(self, 10)))
         self.sel_lbl = self._label(
             actions, text=f'0 {T("selected")}', color=TEXT_SEC, size=11,
             bold=True, bg_token=BG_SECTION)
@@ -643,22 +665,22 @@ class BrowseView(tk.Frame):
         self._button(actions, T('download_selected'), on_download_selected,
                      width=128, height=34, kind='primary',
                      bg_token=BG_SECTION, size=11, bold=True,
-                     text_color=WHITE).pack(side='right', padx=(8, 0))
+                     text_color=WHITE).pack(side='right', padx=(_px(actions, 8), 0))
         self._button(actions, T('add_to_queue'), on_add_to_queue, width=104,
                      height=34, kind='secondary', bg_token=BG_SECTION,
                      size=11).pack(side='right')
         self._button(actions, T('select_all_results_btn'),
                      on_select_all_results, width=134, height=34,
                      kind='secondary', bg_token=BG_SECTION, size=12).pack(
-                         side='right', padx=(0, 8))
+                         side='right', padx=(0, _px(actions, 8)))
         self._button(actions, T('select_page_btn'), on_select_all_on_page,
                      width=92, height=34, kind='secondary',
                      bg_token=BG_SECTION, size=11).pack(
-                         side='right', padx=(0, 8))
+                         side='right', padx=(0, _px(actions, 8)))
         self._button(actions, T('clear_selection_btn'), on_clear_selection,
                      width=62, height=34, kind='ghost', bg_token=BG_SECTION,
                      size=12, text_color=TEXT_DIM).pack(
-                         side='right', padx=(0, 4))
+                         side='right', padx=(0, _px(actions, 4)))
 
         # ── Content area: sidebar + grid ────────────────────────────
         content = self._frame(self, bg_token=BG_DARK)
@@ -679,13 +701,13 @@ class BrowseView(tk.Frame):
         nav.pack(fill='x')
         nav.pack_propagate(False)
         nav_inner = self._frame(nav, bg_token=BG_HEADER)
-        nav_inner.pack(pady=6)
+        nav_inner.pack(pady=_px(nav, 6))
         self._button(nav_inner, T('first_page'), on_first_page, width=64,
                      height=30, kind='secondary', bg_token=BG_HEADER,
-                     size=13).pack(side='left', padx=3)
+                     size=13).pack(side='left', padx=_px(nav_inner, 3))
         self._button(nav_inner, T('prev_page'), on_prev_page, width=74,
                      height=30, kind='secondary', bg_token=BG_HEADER,
-                     size=13).pack(side='left', padx=3)
+                     size=13).pack(side='left', padx=_px(nav_inner, 3))
         page_box = self.register(FlatFrame(
             nav_inner, bg_token=BG_HEADER, width=_px(nav_inner, 80),
             height=_px(nav_inner, 28)))
@@ -694,14 +716,15 @@ class BrowseView(tk.Frame):
             page_box, text=T('page_n', n=1), color=TEXT_PRI, size=12,
             bold=True, bg_token=BG_HEADER, anchor='center', justify='center')
         self.page_lbl.pack(fill='both', expand=True)
-        page_box.pack(side='left', padx=10)
+        page_box.pack(side='left', padx=_px(nav_inner, 10))
         self._button(nav_inner, T('next_page'), on_next_page, width=74,
                      height=30, kind='primary', bg_token=BG_HEADER, size=13,
-                     text_color=WHITE).pack(side='left', padx=3)
+                     text_color=WHITE).pack(side='left', padx=_px(nav_inner, 3))
 
         self.register(FlatFrame(nav_inner, bg_token=BORDER,
                                 width=_px(nav_inner, 1))).pack(
-                                    side='left', fill='y', pady=4, padx=10)
+                                    side='left', fill='y', pady=_px(nav_inner, 4),
+                                    padx=_px(nav_inner, 10))
         self.page_jump_var = tk.StringVar(value='')
         jump_holder = self.register(FlatFrame(
             nav_inner, bg_token=BG_INPUT, width=_px(nav_inner, 50),
@@ -713,10 +736,10 @@ class BrowseView(tk.Frame):
             border_token=BORDER, justify='center'))
         jump_entry.pack(fill='both', expand=True)
         jump_entry.bind('<Return>', lambda e: on_jump_to_page())
-        jump_holder.pack(side='left', padx=3)
+        jump_holder.pack(side='left', padx=_px(nav_inner, 3))
         self._button(nav_inner, T('go_btn'), on_jump_to_page, width=40,
                      height=30, kind='secondary', bg_token=BG_HEADER,
-                     size=13).pack(side='left', padx=3)
+                     size=13).pack(side='left', padx=_px(nav_inner, 3))
 
         if _CTkAppearanceTracker is not None:
             try:

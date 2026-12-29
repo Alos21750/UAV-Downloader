@@ -21,8 +21,8 @@ from PIL import Image, ImageTk
 from uav_downloader.i18n.locales import T
 from uav_downloader.ui.settings_view import _px, px_font
 from uav_downloader.ui.theme import (
-    ACCENT_DIM, BORDER, BG_CARD_HOVER, BG_DARK, BG_SECTION, TEXT_DIM, TEXT_PRI,
-    TEXT_SEC, color_for_mode,
+    ACCENT_DIM, BORDER, BORDER_HOVER, BG_CARD, BG_CARD_HOVER, BG_DARK,
+    BG_SECTION, TEXT_DIM, TEXT_PRI, TEXT_SEC, color_for_mode,
 )
 
 try:  # CustomTkinter >= 5
@@ -168,7 +168,15 @@ class DownloadListView(tk.Frame):
             'DL.Vertical.TScrollbar',
             background=color_for_mode(BORDER, mode), troughcolor=background,
             bordercolor=background, arrowcolor=color_for_mode(TEXT_SEC, mode),
-            relief='flat')
+            width=_px(self, 14), arrowsize=_px(self, 10),
+            lightcolor=color_for_mode(BORDER, mode),
+            darkcolor=color_for_mode(BORDER, mode), relief='flat')
+        thumb_hover = color_for_mode(BORDER_HOVER, mode)
+        style.map(
+            'DL.Vertical.TScrollbar',
+            background=[('active', thumb_hover), ('pressed', thumb_hover)],
+            lightcolor=[('active', thumb_hover), ('pressed', thumb_hover)],
+            darkcolor=[('active', thumb_hover), ('pressed', thumb_hover)])
 
     def _on_appearance_changed(self, _mode_name=None):
         try:
@@ -332,12 +340,17 @@ class DownloadListView(tk.Frame):
         self._on_action('retry', url)
         return 'break'
 
-    def _on_context_menu(self, event):
-        url = self._tree.identify_row(event.y)
-        if not url:
-            return None
-        self._tree.selection_set(url)
-        menu = tk.Menu(self, tearoff=0)
+    def _build_context_menu(self, url):
+        """Build the row context menu using the active light/dark palette."""
+        mode = _mode()
+        menu = tk.Menu(
+            self, tearoff=0, bg=color_for_mode(BG_CARD, mode),
+            fg=color_for_mode(TEXT_PRI, mode),
+            activebackground=color_for_mode(BG_CARD_HOVER, mode),
+            activeforeground=color_for_mode(TEXT_PRI, mode),
+            disabledforeground=color_for_mode(TEXT_DIM, mode),
+            bd=1, relief='flat', activeborderwidth=0,
+            font=px_font(self, 12))
         menu.add_command(label=T('dl_menu_default'),
                          command=lambda: self._on_action('retry', url))
         menu.add_command(label=T('partial_export'),
@@ -349,8 +362,20 @@ class DownloadListView(tk.Frame):
                          command=lambda: self._on_action('diagnostics', url))
         menu.add_command(label=T('dl_menu_remove'),
                          command=lambda: self._on_action('remove', url))
+        return menu
+
+    def _on_context_menu(self, event):
+        url = self._tree.identify_row(event.y)
+        if not url:
+            return None
+        self._tree.selection_set(url)
+        menu = self._build_context_menu(url)
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
-            menu.grab_release()
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+            menu.destroy()
         return 'break'
