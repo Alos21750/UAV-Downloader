@@ -1669,6 +1669,9 @@ class ModernApp(tk.Tk):
         # Browse state
         self._site_key = 'JableTV'
         self._categories: list[dict] = []
+        self._jable_categories_cache = None
+        self._jable_categories_cached_at = 0.0
+        self._jable_categories_fetching = False
         self._current_base_url = ''
         self._page = 1
         self._has_next = True
@@ -2204,9 +2207,11 @@ class ModernApp(tk.Tk):
     def _select_tab(self, key):
         if key not in getattr(self, '_tab_frames', {}):
             return
-        for f in self._tab_frames.values():
-            f.pack_forget()
-        self._tab_frames[key].pack(fill='both', expand=True)
+        frame = self._tab_frames[key]
+        try:
+            frame.tkraise()
+        except tk.TclError:
+            return
         for k, w in self._tab_buttons.items():
             active = (k == key)
             try:
@@ -2380,6 +2385,9 @@ class ModernApp(tk.Tk):
             self._dl_list = None
             self._settings_view = None
             self._categories = []
+            self._jable_categories_cache = None
+            self._jable_categories_cached_at = 0.0
+            self._jable_categories_fetching = False
             self._selected_urls.clear()
             self._selected_videos.clear()
             self._selected_source_subtitle_evidence.clear()
@@ -2511,10 +2519,13 @@ class ModernApp(tk.Tk):
 
         self._tab_container = FlatFrame(self, bg_token=BG_DARK)
         self._tab_container.pack(fill='both', expand=True)
+        self._tab_container.grid_rowconfigure(0, weight=1)
+        self._tab_container.grid_columnconfigure(0, weight=1)
         self._tab_frames = {}
         for key in self._tab_keys:
-            self._tab_frames[key] = FlatFrame(
-                self._tab_container, bg_token=BG_DARK)
+            frame = FlatFrame(self._tab_container, bg_token=BG_DARK)
+            frame.grid(row=0, column=0, sticky='nsew')
+            self._tab_frames[key] = frame
 
         self._build_browse_tab()
         self._build_download_tab()
@@ -3167,6 +3178,65 @@ class ModernApp(tk.Tk):
         v.enable_mousewheel()
 
     # ── Browse logic ─────────────────────────────────────────────────
+    _JABLE_CATEGORY_TTL = 600.0
+
+    def _static_site_categories(self, browser):
+        return [{'name': site_i18n.loc(site_i18n.CATEGORY_I18N, url, name),
+                 'url': url, 'count': 0, 'section': True}
+                for name, url in browser.HOMEPAGE_SECTIONS]
+
+    def _apply_initial_categories(self, cats):
+        self._categories = cats
+        self._current_base_url = cats[0]['url']
+        self._page = 1
+        self._last_loaded_page = 1
+        self._has_next = True
+        self._browse_blocked = False
+        self._browse_empty_message = ''
+        self._update_cat_menu([c['name'] for c in cats])
+        self._load_page()
+
+    def _load_jable_categories(self, browser, my_gen):
+        static_cats = self._static_site_categories(browser)
+        cache = getattr(self, '_jable_categories_cache', None)
+        cached_at = getattr(self, '_jable_categories_cached_at', 0.0)
+        fresh = bool(cache) and (
+            time.monotonic() - cached_at < self._JABLE_CATEGORY_TTL)
+        # JableTV's fetch_categories performs a live /categories/ request.
+        # Never put that round-trip in front of the first page load: use the
+        # cached or built-in sections immediately and merge dynamic sections
+        # in the background when they arrive.
+        self._apply_initial_categories(cache if fresh else static_cats)
+        if fresh or getattr(self, '_jable_categories_fetching', False):
+            return
+        self._jable_categories_fetching = True
+
+        def _fetch():
+            try:
+                fetched = browser.fetch_categories()
+            except Exception:
+                fetched = []
+
+            def _apply():
+                self._jable_categories_fetching = False
+                if self._is_closing or not fetched:
+                    return
+                if len(fetched) > len(static_cats):
+                    self._jable_categories_cache = fetched
+                    self._jable_categories_cached_at = time.monotonic()
+                if my_gen != self._build_gen or self._site_key != 'JableTV':
+                    return
+                current = self._cat_var.get()
+                self._categories = fetched
+                names = [c['name'] for c in fetched]
+                self._cat_menu.configure(values=names)
+                if current in names and self._cat_var.get() != current:
+                    self._cat_var.set(current)
+
+            self._ui(_apply, gen=my_gen)
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
     def _load_categories(self):
         if self._is_closing:
             return
@@ -3176,6 +3246,9 @@ class ModernApp(tk.Tk):
         my_gen = self._build_gen
         site_key = self._site_key
         browser = SITES[site_key]['browser']
+        if site_key == 'JableTV':
+            self._load_jable_categories(browser, my_gen)
+            return
         missav_lang = T('missav_lang')
         supjav_lang = T('supjav_lang')
 
@@ -3192,31 +3265,29 @@ class ModernApp(tk.Tk):
                 failed = True
                 cats = []
             if not cats and hasattr(browser, 'HOMEPAGE_SECTIONS'):
-                cats = [{'name': site_i18n.loc(site_i18n.CATEGORY_I18N, url, name),
-                         'url': url, 'count': 0, 'section': True}
-                        for name, url in browser.HOMEPAGE_SECTIONS]
+                cats = self._static_site_categories(browser)
 
             def _apply():
                 if self._is_closing or my_req != self._page_req or my_gen != self._build_gen:
                     return
-                self._categories = cats
-                if cats and not failed:
-                    self._current_base_url = cats[0]['url']
-                    self._page = 1
-                    self._last_loaded_page = 1
-                    self._has_next = True
-                    self._browse_blocked = False
-                    self._browse_empty_message = ''
-                    self._update_cat_menu([c['name'] for c in cats])
-                    self._load_page()
-                    return
                 if cats:
+                    self._categories = cats
                     self._current_base_url = cats[0]['url']
                     self._update_cat_menu([c['name'] for c in cats])
-                else:
-                    self._current_base_url = ''
-                    self._cat_menu.configure(values=[])
-                    self._cat_var.set('')
+                    if not failed:
+                        self._apply_initial_categories(cats)
+                        return
+                    self._videos = []
+                    self._has_next = False
+                    self._browse_blocked = False
+                    self._browse_empty_message = T('category_load_failed')
+                    self._status_lbl.configure(text=T('category_load_failed'))
+                    self._refresh_grid()
+                    return
+                self._categories = cats
+                self._current_base_url = ''
+                self._cat_menu.configure(values=[])
+                self._cat_var.set('')
                 self._videos = []
                 self._has_next = False
                 self._browse_blocked = False
@@ -4025,6 +4096,18 @@ class ModernApp(tk.Tk):
         self._reset_hanime_filter_state()
         self._sync_hanime_filter_button_visibility()
         self._categories.clear()
+        # Give immediate visual feedback instead of leaving the previous
+        # site's cards on screen while the new site's first request is in
+        # flight.
+        self._videos = []
+        self._browse_blocked = False
+        self._browse_empty_message = T('loading_browse')
+        if self._status_lbl is not None:
+            try:
+                self._status_lbl.configure(text=T('loading_browse'))
+            except tk.TclError:
+                pass
+        self._refresh_grid()
         self._selected_urls.clear()
         self._selected_videos.clear()
         self._selected_source_subtitle_evidence.clear()
