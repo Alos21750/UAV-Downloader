@@ -44,6 +44,10 @@ def _treeview_list():
         }
 
     tree = view._tree
+    # Progress and speed headers used to be right/left aligned against the
+    # same column boundary, which made them overlap visually in every width.
+    assert tree.column('progress')['anchor'] == 'center'
+    assert tree.column('speed')['anchor'] == 'center'
     rows = [row(i) for i in range(3)]
     view.sync(rows, hidden=5)
     root.update()
