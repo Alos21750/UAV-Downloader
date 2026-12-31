@@ -2257,6 +2257,18 @@ class ModernApp(tk.Tk):
         except (tk.TclError, IndexError, AttributeError):
             pass
 
+    def _alert(self, kind: str, text: str):
+        """Show a user-visible notice without blocking lightweight test doubles."""
+        if not isinstance(self, tk.Misc):
+            return
+        fn = getattr(messagebox, kind, None)
+        if fn is None:
+            return
+        try:
+            fn(PRODUCT_NAME, text, parent=self)
+        except tk.TclError:
+            pass
+
     def _speed_values(self):
         return [T('unlimited'), '1 MB/s', '2 MB/s', '5 MB/s',
                 '10 MB/s', '15 MB/s']
@@ -3346,6 +3358,7 @@ class ModernApp(tk.Tk):
 
     def _load_page(self):
         if not self._current_base_url:
+            self._set_status(T('category_load_failed'), hold=5.0)
             return
         if getattr(self, '_status_lbl', None) is not None:
             self._status_lbl.configure(text=T('loading_browse'))
@@ -3363,6 +3376,11 @@ class ModernApp(tk.Tk):
                 url = f'{base.rstrip("/")}/?from={page_snapshot}'
         else:
             url = browser.page_url(base, page_snapshot)
+        try:
+            self._page_lbl.configure(text=T('loading_browse'))
+        except (AttributeError, tk.TclError):
+            pass
+        _crumb(f"load_page: site={site_key} page={page_snapshot} url={url[:160]}")
 
         def _fetch():
             blocked = False
@@ -3394,7 +3412,8 @@ class ModernApp(tk.Tk):
             return
         if error:
             self._page = self._last_loaded_page
-            self._has_next = False
+            # Keep the previous _has_next value: a transient network/proxy
+            # failure must not permanently disable the Next button.
             self._browse_blocked = False
             self._browse_empty_message = f'{T("fetch_error")} · {error[:160]}'
             # Replace stale CF placeholders, but keep successfully loaded cards
@@ -3402,18 +3421,32 @@ class ModernApp(tk.Tk):
             if not self._videos:
                 self._refresh_grid()
             self._page_lbl.configure(text=T('page_n', n=self._page))
-            self._status_lbl.configure(text=self._browse_empty_message)
+            ModernApp._set_status(self, self._browse_empty_message, hold=6.0)
+            _crumb(f"apply_page: error page={page_snapshot} {error[:120]}")
+            if page_snapshot > 1:
+                ModernApp._alert(
+                    self, 'showwarning',
+                    T('page_load_failed', page=page_snapshot) + f'\n{error[:160]}')
             return
-        if not videos and page_snapshot > 1 and not blocked:
+        if blocked and page_snapshot > 1:
+            # Keep the cards already on screen and let the user retry.
+            self._page = self._last_loaded_page
+            self._page_lbl.configure(text=T('page_n', n=self._page))
+            ModernApp._set_status(self, T('mirrors_blocked'), hold=6.0)
+            _crumb(f"apply_page: blocked page={page_snapshot}")
+            ModernApp._alert(self, 'showwarning', T('mirrors_blocked'))
+            return
+        if not videos and page_snapshot > 1:
             self._page = self._last_loaded_page
             self._has_next = False
             self._page_lbl.configure(text=T('page_n', n=self._page))
+            ModernApp._set_status(self, T('no_more_pages'), hold=5.0)
+            _crumb(f"apply_page: empty page={page_snapshot}")
+            ModernApp._alert(self, 'showinfo', T('no_more_pages'))
             return
         self._videos = videos
         self._browse_blocked = blocked
-        self._browse_empty_message = (
-            f'{T("fetch_error")} · {error[:160]}' if error
-            else '')
+        self._browse_empty_message = ''
         self._has_next = bool(videos) and getattr(videos, 'has_next', True)
         if videos:
             self._last_loaded_page = page_snapshot
@@ -3843,6 +3876,8 @@ class ModernApp(tk.Tk):
         if p < 1:
             return
         if p > self._page and not self._has_next:
+            ModernApp._set_status(self, T('no_more_pages'), hold=4.0)
+            ModernApp._alert(self, 'showinfo', T('no_more_pages'))
             return
         self._page = p
         self._load_page()
@@ -3851,7 +3886,7 @@ class ModernApp(tk.Tk):
         """Jump to page number entered in the page-jump field."""
         try:
             p = int(self._page_jump_var.get().strip())
-            if p >= 1 and not (p > self._page and not self._has_next):
+            if p >= 1:
                 self._goto_page(p)
         except (ValueError, TypeError):
             pass

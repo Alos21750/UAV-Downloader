@@ -173,4 +173,5 @@ def test_browser_navigation_error_preserves_loaded_results():
     ModernApp._apply_page(app, 2, [], 2, error='Network/proxy failed')
     assert app._videos is videos
     assert app._page == 1
-    assert app._has_next is False
+    # A transient page-2 failure must not lock the Next button permanently.
+    assert app._has_next is True

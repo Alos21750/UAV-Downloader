@@ -2017,6 +2017,8 @@ _DOWNLOAD_WORKFLOW_LOCALIZED = {
         'queue_nothing_to_start': 'There is nothing to download yet.',
         'download_url_empty': 'Paste a video URL first, or pick videos in Browse.',
         'crawl_nothing_found': 'No downloadable videos were found at that URL. Check that it is a video or listing page.',
+        'page_load_failed': 'Could not load page {page}. Check the network or proxy and try again.',
+        'no_more_pages': 'No more pages.',
     },
     'zh': {
         'selection_preview_title': '確認所選影片',
@@ -2034,6 +2036,8 @@ _DOWNLOAD_WORKFLOW_LOCALIZED = {
         'queue_nothing_to_start': '沒有可開始的下載任務。',
         'download_url_empty': '請先輸入或貼上影片網址，或在「瀏覽」頁選擇影片。',
         'crawl_nothing_found': '沒有從此網址解析到可下載的影片，請確認貼上的是影片頁面或列表頁面網址。',
+        'page_load_failed': '第 {page} 頁載入失敗，請檢查網路或代理後重試。',
+        'no_more_pages': '已經是最後一頁了。',
     },
     'zh-Hans': {
         'selection_preview_title': '确认所选视频',
@@ -2051,6 +2055,8 @@ _DOWNLOAD_WORKFLOW_LOCALIZED = {
         'queue_nothing_to_start': '没有可开始的下载任务。',
         'download_url_empty': '请先输入或粘贴视频网址，或在「浏览」页选择视频。',
         'crawl_nothing_found': '没有从该网址解析到可下载的视频，请确认粘贴的是视频页面或列表页面网址。',
+        'page_load_failed': '第 {page} 页加载失败，请检查网络或代理后重试。',
+        'no_more_pages': '已经到最后一页了。',
     },
     'ja': {
         'selection_preview_title': '選択した動画の確認',
@@ -2068,12 +2074,16 @@ _DOWNLOAD_WORKFLOW_LOCALIZED = {
         'queue_nothing_to_start': '開始できるダウンロードがありません。',
         'download_url_empty': '動画 URL を入力または貼り付けるか、ブラウズで動画を選択してください。',
         'crawl_nothing_found': 'この URL からダウンロード可能な動画を取得できませんでした。動画ページまたは一覧ページの URL を確認してください。',
+        'page_load_failed': '{page} ページを読み込めませんでした。ネットワークまたはプロキシを確認して再試行してください。',
+        'no_more_pages': 'これが最後のページです。',
     },
     'th': {
         'queue_started_count': 'เริ่มดาวน์โหลด {n} รายการ',
         'queue_nothing_to_start': 'ยังไม่มีรายการให้ดาวน์โหลด',
         'download_url_empty': 'กรุณาวางหรือพิมพ์ URL วิดีโอ หรือเลือกวิดีโอจากหน้าค้นหา',
         'crawl_nothing_found': 'ไม่พบวิดีโอที่ดาวน์โหลดได้จาก URL นี้ โปรดตรวจสอบว่าเป็นหน้าวิดีโอหรือหน้ารายการ',
+        'page_load_failed': 'โหลดหน้า {page} ไม่สำเร็จ โปรดตรวจสอบเครือข่ายหรือพร็อกซีแล้วลองอีกครั้ง',
+        'no_more_pages': 'นี่คือหน้าสุดท้ายแล้ว',
     },
 }
 for _language, _strings in _DOWNLOAD_WORKFLOW_LOCALIZED.items():
