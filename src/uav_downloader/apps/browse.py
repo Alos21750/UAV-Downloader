@@ -1697,6 +1697,8 @@ class ModernApp(tk.Tk):
         self._page_req: int = 0
         self._build_gen: int = 0
         self._active_tab_idx: int = 0
+        self._status_hold_until: float = 0.0
+        self._status_hold_text: str = ''
         self._last_loaded_page: int = 1
         self._browse_blocked = False
         self._browse_empty_message = ''
@@ -2224,6 +2226,36 @@ class ModernApp(tk.Tk):
             except tk.TclError:
                 pass
         self._active_tab_idx = self._tab_keys.index(key)
+
+    def _set_status(self, text, hold: float = 0.0):
+        """Show a status message, optionally keeping it across queue refreshes.
+
+        The download list refreshes every second and used to overwrite short
+        lived feedback (unsupported URL, crawl results) with "Ready" almost
+        immediately, so an action that failed looked like it did nothing.
+        """
+        label = getattr(self, '_status_lbl', None)
+        if label is None:
+            return
+        try:
+            label.configure(text=text)
+        except tk.TclError:
+            return
+        self._status_hold_text = str(text)
+        self._status_hold_until = (time.monotonic() + hold) if hold > 0 else 0.0
+
+    def _show_download_tab(self):
+        """Bring the download queue into view after a download action."""
+        if getattr(self, '_is_closing', False):
+            return
+        keys = getattr(self, '_tab_keys', None)
+        if not keys or 'download' not in keys:
+            return
+        try:
+            if self._tab_keys[self._active_tab_idx] != 'download':
+                self._select_tab('download')
+        except (tk.TclError, IndexError, AttributeError):
+            pass
 
     def _speed_values(self):
         return [T('unlimited'), '1 MB/s', '2 MB/s', '5 MB/s',
@@ -4454,7 +4486,7 @@ class ModernApp(tk.Tk):
     def _review_selected(self, start_download: bool = False):
         ordered = list(self._selected_videos) or list(self._selected_urls)
         if not ordered:
-            self._status_lbl.configure(text=T('selection_preview_empty'))
+            self._set_status(T('selection_preview_empty'), hold=5.0)
             return
         popup = tk.Toplevel(self)
         popup.title(T('selection_preview_title'))
@@ -4563,12 +4595,12 @@ class ModernApp(tk.Tk):
             template = config.normalize_filename_template(
                 template_var.get())
             due = next_schedule_epoch(config.get_download_schedule())
+            popup.destroy()
             if download:
                 self._download_selected(
                     resolution, template, not_before=due)
             else:
                 self._add_selected_to_queue(resolution, template)
-            popup.destroy()
 
         _native_button(
             footer, T('selection_preview_cancel'), popup.destroy, width=96,
@@ -4619,10 +4651,11 @@ class ModernApp(tk.Tk):
         dest = self._dest_var.get() or 'download'
         requested = added = duplicates = unsupported = started = 0
         ordered = list(self._selected_videos) or list(self._selected_urls)
-        for url in ordered:
+        for selected_url in ordered:
             requested += 1
-            if M3U8Sites.VaildateUrl(url):
-                video = self._selected_videos.get(url, {})
+            url = M3U8Sites.normalize_download_url(selected_url)
+            if url and M3U8Sites.VaildateUrl(url):
+                video = self._selected_videos.get(selected_url, {})
                 contains = getattr(self._dlmgr, 'contains', None)
                 existed = bool(contains(url)) if callable(contains) else False
                 self._dlmgr.add_item(
@@ -4630,7 +4663,7 @@ class ModernApp(tk.Tk):
                     state='等待中', dest=dest,
                     source_subtitle_evidence=(
                         self._selected_source_subtitle_evidence.get(
-                            url, ())),
+                            selected_url, ())),
                     resolution=resolution,
                     filename_template=filename_template,
                     thumbnail=str(video.get('thumbnail') or ''),
@@ -4649,7 +4682,8 @@ class ModernApp(tk.Tk):
                         started += 1
             else:
                 unsupported += 1
-                print(f'[queue] unsupported selected URL: {url}')
+                _crumb(f"queue_selected: unsupported URL {selected_url[:180]}")
+                print(f'[queue] unsupported selected URL: {selected_url}')
         self._clear_selection_in_place()
         return QueueAddSummary(
             requested=requested, added=added, duplicates=duplicates,
@@ -4661,13 +4695,25 @@ class ModernApp(tk.Tk):
             key, added=summary.added, started=summary.started,
             duplicates=summary.duplicates,
             unsupported=summary.unsupported)
-        label = getattr(self, '_status_lbl', None)
-        if label is not None:
-            try:
-                label.configure(text=text)
-            except Exception:
-                pass
+        if hasattr(self, '_set_status'):
+            self._set_status(text, hold=6.0)
+        else:
+            label = getattr(self, '_status_lbl', None)
+            if label is not None:
+                try:
+                    label.configure(text=text)
+                except Exception:
+                    pass
         print(text, flush=True)
+
+    def _refresh_download_view(self):
+        refresh = getattr(self, '_refresh_downloads', None)
+        if not callable(refresh):
+            return
+        try:
+            refresh(schedule=False)
+        except Exception:
+            pass
 
     def _add_selected_to_queue(
             self, resolution: str = '', filename_template: str = ''):
@@ -4675,6 +4721,7 @@ class ModernApp(tk.Tk):
             self, start_download=False, resolution=resolution,
             filename_template=filename_template)
         ModernApp._show_queue_summary(self, summary, started=False)
+        ModernApp._refresh_download_view(self)
         return summary
 
     def _download_selected(
@@ -4684,11 +4731,40 @@ class ModernApp(tk.Tk):
             self, start_download=True, resolution=resolution,
             filename_template=filename_template, not_before=not_before)
         ModernApp._show_queue_summary(self, summary, started=True)
+        ModernApp._refresh_download_view(self)
+        if summary.started or summary.added or summary.duplicates:
+            ModernApp._show_download_tab(self)
+        if (summary.requested and summary.added == 0
+                and summary.duplicates == 0 and summary.unsupported):
+            label = getattr(self, '_status_lbl', None)
+            if label is not None:
+                try:
+                    messagebox.showwarning(
+                        PRODUCT_NAME,
+                        T('queue_summary', added=0, duplicates=0,
+                          unsupported=summary.unsupported),
+                        parent=self)
+                except tk.TclError:
+                    pass
         return summary
 
     def _download_url(self):
-        url = self._dl_url_var.get().strip()
-        if not url:
+        raw_url = self._dl_url_var.get().strip()
+        if not raw_url:
+            self._set_status(T('download_url_empty'), hold=6.0)
+            return
+        url = M3U8Sites.normalize_download_url(raw_url)
+        if url and url != raw_url:
+            self._dl_url_var.set(url)
+        is_video = bool(url and M3U8Sites.VaildateUrl(url))
+        is_listing = bool(url and not is_video and self._is_listing_url(url))
+        if not is_video and not is_listing:
+            self._set_status(T('url_not_supported'), hold=8.0)
+            _crumb(f"download_url: unsupported URL {raw_url[:180]}")
+            print(T('url_not_supported') + f': {raw_url}')
+            messagebox.showwarning(
+                PRODUCT_NAME, f"{T('url_not_supported')}\n{raw_url[:240]}",
+                parent=self)
             return
         if not self._preflight_download_destination():
             return
@@ -4696,26 +4772,36 @@ class ModernApp(tk.Tk):
         filename_template = config.get_filename_template()
         due = next_schedule_epoch(config.get_download_schedule())
         # Direct video URL
-        if M3U8Sites.VaildateUrl(url):
+        if is_video:
             dest = self._dest_var.get() or 'download'
+            contains = getattr(self._dlmgr, 'contains', None)
+            existed = bool(contains(url)) if callable(contains) else False
             self._dlmgr.add_item(
                 url, state='等待中', dest=dest, resolution=resolution,
-                filename_template=filename_template)
-            self._dlmgr.enqueue(url, dest, not_before=due)
+                filename_template=filename_template, site=site_name(url))
+            try:
+                accepted = self._dlmgr.enqueue(url, dest, not_before=due)
+            except TypeError:
+                accepted = self._dlmgr.enqueue(url, dest)
+            _crumb(f"download_url: queued {url}")
             self._dl_url_var.set('')
+            self._refresh_download_view()
+            self._show_download_tab()
+            self._show_queue_summary(QueueAddSummary(
+                requested=1, added=0 if existed else 1,
+                duplicates=1 if existed else 0, unsupported=0,
+                started=1 if accepted is not False else 0), started=True)
             return
         # Listing / actress / category URL — crawl all videos
-        if self._is_listing_url(url):
-            self._dl_url_var.set('')
-            self._status_lbl.configure(text=T('crawling_url'))
-            dest = self._dest_var.get() or 'download'
-            threading.Thread(
-                target=self._crawl_listing,
-                args=(url, dest, resolution, filename_template, due),
-                daemon=True).start()
-            return
-        self._status_lbl.configure(text=T('url_not_supported'))
-        print(T('url_not_supported') + f': {url}')
+        self._dl_url_var.set('')
+        _crumb(f"download_url: crawl listing {url[:180]}")
+        self._set_status(T('crawling_url'), hold=6.0)
+        self._show_download_tab()
+        dest = self._dest_var.get() or 'download'
+        threading.Thread(
+            target=self._crawl_listing,
+            args=(url, dest, resolution, filename_template, due),
+            daemon=True).start()
 
     def _is_listing_url(self, url: str) -> bool:
         """Check if URL is a supported listing/category/actress page."""
@@ -4725,8 +4811,15 @@ class ModernApp(tk.Tk):
             return False
         if SiteHanime1.validate_url(url):
             return False
-        return (bool(re.match(r'https://(?:www\.)?(?:jable\.tv|fs1\.app)/', url)) or
-                bool(re.match(r'https://(?:www\.)?(?:missav\.(?:ai|ws|live)|missav123\.com)/', url)) or
+        if re.match(r'https://(?:www\.)?(?:jable\.tv|fs1\.app)/', url):
+            # /videos/<slug>/ is always a video detail page. A malformed or
+            # unrecognised slug there must not be silently crawled as a listing.
+            try:
+                path = urlsplit(url).path
+            except ValueError:
+                return False
+            return not (path == '/videos' or path.startswith('/videos/'))
+        return (bool(re.match(r'https://(?:www\.)?(?:missav\.(?:ai|ws|live)|missav123\.com)/', url)) or
                 bool(re.match(r'https://(?:www\.)?supjav\.com/', url)) or
                 bool(re.match(r'https://(?:www\.)?hanime1\.me/', url)))
 
@@ -4799,7 +4892,8 @@ class ModernApp(tk.Tk):
             for v in videos:
                 if _cancelled():
                     break
-                video_url = v.get('url', '')
+                raw_video_url = v.get('url', '')
+                video_url = M3U8Sites.normalize_download_url(raw_video_url)
                 if video_url and video_url not in seen and M3U8Sites.VaildateUrl(video_url):
                     seen.add(video_url)
                     new_count += 1
@@ -4827,8 +4921,10 @@ class ModernApp(tk.Tk):
                 reason = T('selection_scan_repeated')
                 break  # No new videos on this page, stop
 
-            self._ui(lambda n=len(seen): self._status_lbl.configure(
-                text=T('crawling_url') + f' ({n})'), gen=gen)
+            self._ui(lambda n=len(seen): (
+                ModernApp._set_status(
+                    self, T('crawling_url') + f' ({n})', hold=2.5),
+                ModernApp._refresh_download_view(self)), gen=gen)
             if not getattr(videos, 'has_next', True):
                 break
             page += 1
@@ -4840,37 +4936,82 @@ class ModernApp(tk.Tk):
         n = len(seen)
         if _cancelled():
             reason = T('selection_scan_cancelled')
-        self._ui(lambda: self._status_lbl.configure(
-            text=(T('selection_all_partial', count=n, reason=reason)
-                  if reason else T('crawl_added', n=n))), gen=gen)
+        _crumb(f"crawl_listing: finished n={n} reason={reason[:80]}")
+        self._ui(lambda: ModernApp._after_crawl_listing(
+            self, n, reason), gen=gen)
+
+    def _after_crawl_listing(self, n: int, reason: str = ''):
+        if n:
+            text = T('crawl_added', n=n)
+        elif reason:
+            text = T('selection_all_partial', count=0, reason=reason)
+        else:
+            text = T('crawl_nothing_found')
+        ModernApp._set_status(self, text, hold=7.0)
+        ModernApp._refresh_download_view(self)
+        if n:
+            ModernApp._show_download_tab(self)
+            return
+        if reason == T('selection_scan_cancelled'):
+            return
+        try:
+            messagebox.showwarning(PRODUCT_NAME, text, parent=self)
+        except tk.TclError:
+            pass
 
     def _download_all(self):
-        if not self._preflight_download_destination():
-            return
         resolution = config.get_resolution_pref()
         filename_template = config.get_filename_template()
         due = next_schedule_epoch(config.get_download_schedule())
-        # If the URL field has a listing URL, crawl it first
-        url = self._dl_url_var.get().strip()
-        if url:
-            if M3U8Sites.VaildateUrl(url):
-                dest = self._dest_var.get() or 'download'
-                self._dlmgr.add_item(
-                    url, state='等待中', dest=dest, resolution=resolution,
-                    filename_template=filename_template)
-                self._dlmgr.enqueue(url, dest, not_before=due)
-                self._dl_url_var.set('')
-            elif self._is_listing_url(url):
-                self._dl_url_var.set('')
-                self._status_lbl.configure(text=T('crawling_url'))
-                dest = self._dest_var.get() or 'download'
-                threading.Thread(
-                    target=self._crawl_listing,
-                    args=(url, dest, resolution, filename_template, due),
-                    daemon=True).start()
+        raw_url = self._dl_url_var.get().strip()
+        url = M3U8Sites.normalize_download_url(raw_url) if raw_url else ''
+        if url and url != raw_url:
+            self._dl_url_var.set(url)
+        is_video = bool(url and M3U8Sites.VaildateUrl(url))
+        is_listing = bool(url and not is_video and self._is_listing_url(url))
+        url_unsupported = bool(raw_url and not is_video and not is_listing)
+        if not is_video and not is_listing:
+            items = [i for i in self._dlmgr.get_items() if not i.local]
+            if not items:
+                if url_unsupported:
+                    self._set_status(T('url_not_supported'), hold=8.0)
+                    _crumb(f"download_all: unsupported URL {raw_url[:180]}")
+                    messagebox.showwarning(
+                        PRODUCT_NAME,
+                        f"{T('url_not_supported')}\n{raw_url[:240]}",
+                        parent=self)
+                else:
+                    self._set_status(T('queue_nothing_to_start'), hold=6.0)
                 return
+        if not self._preflight_download_destination():
+            return
+        queued = 0
+        # If the URL field has a direct or listing URL, handle it first.
+        if is_video:
+            dest = self._dest_var.get() or 'download'
+            self._dlmgr.add_item(
+                url, state='等待中', dest=dest, resolution=resolution,
+                filename_template=filename_template, site=site_name(url))
+            try:
+                accepted = self._dlmgr.enqueue(url, dest, not_before=due)
+            except TypeError:
+                accepted = self._dlmgr.enqueue(url, dest)
+            if accepted is not False:
+                queued += 1
+            _crumb(f"download_all: queued {url}")
+            self._dl_url_var.set('')
+        elif is_listing:
+            self._dl_url_var.set('')
+            _crumb(f"download_all: crawl listing {url[:180]}")
+            self._set_status(T('crawling_url'), hold=6.0)
+            self._show_download_tab()
+            dest = self._dest_var.get() or 'download'
+            threading.Thread(
+                target=self._crawl_listing,
+                args=(url, dest, resolution, filename_template, due),
+                daemon=True).start()
+            return
         dest = self._dest_var.get() or 'download'
-        count = 0
         for item in self._dlmgr.get_items():
             # Local subtitle-only rows are not downloads.
             if item.local:
@@ -4882,17 +5023,28 @@ class ModernApp(tk.Tk):
                 continue
             if self._dlmgr.enqueue(
                     item.url, item.dest or dest, not_before=due):
-                count += 1
-        if count:
-            print(f'已加入 {count} 個下載任務')
+                queued += 1
+        _crumb(f"download_all: queued={queued} unsupported_url={url_unsupported}")
+        self._refresh_download_view()
+        if queued:
+            self._show_download_tab()
+            if url_unsupported:
+                self._set_status(T('url_not_supported'), hold=6.0)
+            else:
+                self._set_status(T('queue_started_count', n=queued), hold=5.0)
+        else:
+            self._set_status(T('queue_nothing_to_start'), hold=6.0)
+            print(T('queue_nothing_to_start'))
 
     def _import_urls(self, urls) -> QueueAddSummary:
         dest = self._dest_var.get() or 'download'
         requested = added = duplicates = unsupported = 0
-        for url in urls:
+        for raw_url in urls:
             requested += 1
-            if not M3U8Sites.VaildateUrl(url):
+            url = M3U8Sites.normalize_download_url(raw_url)
+            if not url or not M3U8Sites.VaildateUrl(url):
                 unsupported += 1
+                _crumb(f"import_urls: unsupported {str(raw_url)[:180]}")
                 continue
             if self._dlmgr.contains(url):
                 duplicates += 1
@@ -4909,8 +5061,9 @@ class ModernApp(tk.Tk):
         text = T(
             'import_complete', added=added, duplicates=duplicates,
             unsupported=unsupported)
-        self._status_lbl.configure(text=text)
-        self._refresh_downloads(schedule=False)
+        self._set_status(text, hold=6.0)
+        self._refresh_download_view()
+        _crumb(f"import_urls: requested={requested} added={added} dup={duplicates} unsupported={unsupported}")
         return summary
 
     def _import_urls_file(self):
@@ -5400,8 +5553,14 @@ class ModernApp(tk.Tk):
             if done:
                 parts.append(f'{state_label("已下載")} {done}')
             status_text = '  |  '.join(parts) if parts else T('status_ready')
-            if self._status_lbl.cget('text') != status_text:
-                self._status_lbl.configure(text=status_text)
+            if time.monotonic() < getattr(self, '_status_hold_until', 0.0):
+                hold_text = getattr(self, '_status_hold_text', '')
+                if hold_text and self._status_lbl.cget('text') != hold_text:
+                    self._status_lbl.configure(text=hold_text)
+            else:
+                self._status_hold_text = ''
+                if self._status_lbl.cget('text') != status_text:
+                    self._status_lbl.configure(text=status_text)
             self._autosave_downloads(all_items)
             busy = bool(a or p or subtitle_active or subtitle_pending)
             if busy:
@@ -5608,10 +5767,13 @@ class ModernApp(tk.Tk):
                         parts.hostname in {'hanime1.me', 'www.hanime1.me'} and
                         parts.path.rstrip('/') == '/watch' and re.fullmatch(r'v=[0-9]+', parts.query))
                     if (plain_query and not parts.fragment and parts.username is None
-                            and parts.password is None and parts.port in (443, None)
-                            and (M3U8Sites.VaildateUrl(url) or self._is_listing_url(url))):
-                        field.set(url)
-                        self._last_clipboard_hint = url
+                            and parts.password is None and parts.port in (443, None)):
+                        candidate = M3U8Sites.normalize_download_url(url)
+                        if (candidate and (
+                                M3U8Sites.VaildateUrl(candidate)
+                                or self._is_listing_url(candidate))):
+                            field.set(candidate)
+                            self._last_clipboard_hint = candidate
         except (tk.TclError, Exception):
             pass
         finally:
