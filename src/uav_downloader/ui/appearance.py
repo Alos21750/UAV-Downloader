@@ -115,10 +115,6 @@ class AppearanceModeTracker:
             entry for entry in _listeners if entry[0] != callback
         ]
 
-    @staticmethod
-    def get_mode() -> str:
-        return get_appearance_mode()
-
 
 def widget_scaling(widget) -> float:
     """Return the DPI scale of ``widget`` without CustomTkinter."""

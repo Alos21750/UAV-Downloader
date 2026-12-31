@@ -59,7 +59,6 @@ def test_treeview_sync_only_updates_rows_whose_cells_changed():
         view._tag_names = {}
         view._state_colors = {}
         view._mode = 'dark'
-        view._format_row = None
         view._on_action = None
         view._on_thumbnail = None
         view._footer = Mock()

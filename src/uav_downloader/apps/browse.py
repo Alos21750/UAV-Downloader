@@ -33,7 +33,7 @@ from uav_downloader.ui.browse_view import (
 )
 from uav_downloader.ui.settings_view import (
     CanvasButton, Card, FlatCheckbutton, FlatDropdown, FlatEntry,
-    NativeBandwidthControl, ThemedLabel, _px, _scale, px_font, resolve,
+    ThemedLabel, _px, _scale, px_font, resolve,
 )
 import requests
 from PIL import Image
@@ -58,7 +58,7 @@ from uav_downloader.sites.hanime1 import (
 )
 from uav_downloader.sites.base import DownloadIncompleteError, MirrorsBlockedError, locate_ffmpeg
 from uav_downloader.core.config import headers
-from uav_downloader.i18n.locales import T, set_lang, get_lang, ui_font, LANGUAGES, state_label
+from uav_downloader.i18n.locales import T, set_lang, get_lang, LANGUAGES, state_label
 from uav_downloader.subtitles.engine import (
     SubtitleCancelled,
     generate_subtitles,
@@ -76,19 +76,17 @@ from uav_downloader.core.video_identity import (
     trusted_chinese_subtitle_evidence,
 )
 from uav_downloader.ui.theme import (
-    ACCENT, ACCENT_HOVER, ACCENT_DIM,
-    SUCCESS, SUCCESS_DIM, WARNING, WARNING_DIM, ERROR_C, ERROR_DIM,
+    ACCENT, ACCENT_DIM,
+    SUCCESS, WARNING, ERROR_C,
     BG_DARK, BG_CARD, BG_CARD_HOVER, BG_INPUT, BG_HEADER, BG_SECTION,
-    BG_SIDEBAR, BG_BADGE, TEXT_PRI, TEXT_SEC, TEXT_DIM, TEXT_LINK,
-    BORDER, BORDER_HOVER, BORDER_CARD, WHITE, CARD_RADIUS, CONTROL_RADIUS,
+    BG_SIDEBAR, BG_BADGE, TEXT_PRI, TEXT_SEC, TEXT_DIM,
+    BORDER, BORDER_HOVER, BORDER_CARD, WHITE, CONTROL_RADIUS,
     browse_columns_for_width,
 )
 from uav_downloader.metadata import APP_DISPLAY_NAMES, PRODUCT_NAME, VERSION
 from uav_downloader.apps.downloads import (
     ACTIVE_STATES,
     DONE_STATES,
-    FAILED_STATES,
-    PAUSED_STATES,
     QUEUED_STATES,
     QueueAddSummary,
     classify_download_problem,
@@ -1782,8 +1780,8 @@ class ModernApp(tk.Tk):
             mode = get_appearance_mode().lower()
             def C(tok):                      # resolve a (light,dark) token to a single hex string
                 return resolve(tok, mode)
-            bg, card, fg, border, accent, cardh = (
-                C(BG_DARK), C(BG_CARD), C(TEXT_PRI), C(BORDER_HOVER), C(ACCENT), C(BG_CARD_HOVER))
+            bg, card, fg, border, accent = (
+                C(BG_DARK), C(BG_CARD), C(TEXT_PRI), C(BORDER_HOVER), C(ACCENT))
 
             popup = tk.Toplevel(self)
             popup.title(T('lang_picker_title'))
@@ -2268,10 +2266,6 @@ class ModernApp(tk.Tk):
             fn(PRODUCT_NAME, text, parent=self)
         except tk.TclError:
             pass
-
-    def _speed_values(self):
-        return [T('unlimited'), '1 MB/s', '2 MB/s', '5 MB/s',
-                '10 MB/s', '15 MB/s']
 
     def _speed_label(self):
         return T('unlimited') if self._speed_mbps == 0 else f'{self._speed_mbps:g} MB/s'
@@ -2783,8 +2777,7 @@ class ModernApp(tk.Tk):
 
         # ── Download list (native Treeview, one item per job) ───────
         self._dl_list = DownloadListView(
-            tab, row_formatter=self._dl_row_values,
-            on_action=self._on_dl_list_action,
+            tab, on_action=self._on_dl_list_action,
             on_thumbnail=self._request_dl_thumbnail,
             state_colors=self._STATE_COLORS)
         self._dl_list.pack(fill='both', expand=True)

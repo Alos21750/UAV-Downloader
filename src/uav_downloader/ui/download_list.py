@@ -33,7 +33,7 @@ def _mode() -> str:
 class DownloadListView(tk.Frame):
     """Native-Tk download list.
 
-    ``row_formatter(item)`` returns a dict with keys:
+    ``sync(rows)`` receives dicts with keys:
       url, values (tuple in ``_COLUMNS`` order), state, thumbnail, site.
     ``on_action(action, url)`` is called for row actions / context menu.
     ``on_thumbnail(url, thumbnail_url, site)`` is called once per new
@@ -62,12 +62,11 @@ class DownloadListView(tk.Frame):
         'folder': 'folder', 'remove': 'remove',
     }
 
-    def __init__(self, master, *, row_formatter, on_action,
+    def __init__(self, master, *, on_action,
                  on_thumbnail=None, state_colors=None):
         mode = _mode()
         background = color_for_mode(BG_DARK, mode)
         super().__init__(master, bg=background, highlightthickness=0)
-        self._format_row = row_formatter
         self._on_action = on_action
         self._on_thumbnail = on_thumbnail
         self._state_colors = state_colors or {}

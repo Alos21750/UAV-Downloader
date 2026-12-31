@@ -30,7 +30,6 @@ from uav_downloader.ui.theme import (
     BG_INPUT,
     BORDER,
     BORDER_CARD,
-    BORDER_HOVER,
     CONTROL_RADIUS,
     SUCCESS,
     TEXT_DIM,
@@ -366,7 +365,7 @@ class TranslationSettingsDialog(tk.Toplevel):
                         row=4, column=0, sticky="w",
                         padx=(_px(self, 18), _px(self, 8)), pady=_px(self, 5))
         self._api_key_var = tk.StringVar()
-        key_box, self._api_key_entry = self._entry(
+        key_box, _api_key_entry = self._entry(
             self._cloud_card, self._api_key_var, height=36,
             placeholder=T("translation_api_key_placeholder"), show="•")
         key_box.grid(row=4, column=1, sticky="ew",

@@ -4,7 +4,6 @@
 import re
 import cloudscraper
 from uav_downloader.sites.base import *
-from bs4 import BeautifulSoup
 from uav_downloader.core import config
 
 

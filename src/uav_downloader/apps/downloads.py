@@ -23,9 +23,6 @@ from uav_downloader.core.video_identity import huangguo_video_code
 
 
 URL_RE = re.compile(r"https?://[^\s<>'\"]+", re.IGNORECASE)
-TERMINAL_STATES = frozenset({
-    '已下載', '未偵測到日語語音', '已取消', '網址錯誤',
-})
 ACTIVE_STATES = frozenset({
     '準備中', '下載中', '字幕準備中', '字幕模型準備中',
     '字幕辨識中', '字幕翻譯中',

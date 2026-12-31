@@ -1,6 +1,5 @@
 import inspect
 import json
-import os
 import wave
 
 from uav_downloader.core import config

@@ -250,13 +250,6 @@ class FlatEntry(tk.Entry):
         if self._ph_label is not None and self._ph_visible:
             self._ph_label.configure(bg=bg, fg=resolve(TEXT_DIM, mode))
 
-    def set_border(self, token):
-        self._border_token = token
-        if self._bordered:
-            color = resolve(token)
-            tk.Entry.configure(self, highlightbackground=color,
-                               highlightcolor=color)
-
     def destroy(self):
         if self._trace is not None and self._var is not None:
             try:
@@ -407,7 +400,6 @@ class FlatDropdown(tk.Frame):
         self._values = list(values)
         self._var = variable
         self._command = command
-        self._parent_bg_token = parent_bg
         self._bg_token = bg_token
         self._size = size
         self._cw = _px(master, width)

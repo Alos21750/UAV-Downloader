@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import threading
-import time
 from urllib.parse import parse_qs, urlsplit
 import uuid
 

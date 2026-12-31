@@ -252,7 +252,7 @@ from uav_downloader.core.video_identity import (
     video_versions,
 )
 from uav_downloader.ui.theme import (
-    ACCENT, ACCENT_HOVER, ACCENT_DIM, SUCCESS, WARNING, ERROR_C, ERROR_DIM,
+    ACCENT, ACCENT_HOVER, SUCCESS, WARNING, ERROR_C, ERROR_DIM,
     BG_DARK, BG_CARD, BG_CARD_HOVER, BG_INPUT, BG_HEADER, BG_SECTION,
     BG_BADGE, TEXT_PRI, TEXT_SEC, TEXT_DIM, BORDER, BORDER_HOVER,
     BORDER_CARD, WHITE, CARD_RADIUS, CONTROL_RADIUS, color_for_mode,
@@ -279,7 +279,6 @@ MIN_WINDOW_WIDTH = 620
 MIN_WINDOW_HEIGHT = 440
 _yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).date()
 DEFAULT_BASELINE_DATE = _yesterday.strftime('%Y-%m-%d')
-DEFAULT_BASELINE_DT = datetime(_yesterday.year, _yesterday.month, _yesterday.day, tzinfo=timezone.utc)
 PER_VIDEO_FETCH_DELAY_SEC = 0.3
 PER_LISTING_FETCH_DELAY_SEC = 0.3
 SCAN_RETRY_BACKOFF_SEC = 10 * 60
@@ -474,17 +473,6 @@ def _missav_video_code(video: dict) -> str:
     candidate = dict(video)
     candidate['_site'] = 'MissAV'
     return video_code(candidate)
-
-
-def _missav_video_version(video: dict) -> str:
-    candidate = dict(video)
-    candidate['_site'] = 'MissAV'
-    versions = video_versions(candidate)
-    if 'chinese-subtitle' in versions:
-        return 'chinese-subtitle'
-    if 'uncensored' in versions:
-        return 'uncensored'
-    return 'standard'
 
 
 def _dedupe_missav_candidates(
@@ -878,10 +866,6 @@ class SmallToolWorker:
             return (
                 self._mode == 'monitor' and self._thread is not None and
                 self._thread.is_alive())
-
-    def is_scanning(self) -> bool:
-        with self._control:
-            return self._scan_active
 
     def wait_until_stopped(self, timeout: Optional[float] = None) -> bool:
         with self._control:
@@ -1348,7 +1332,6 @@ class SmallToolWorker:
                 raise StorageWriteError(settings['output_folder'], exc) from exc
 
         first_run = not cfg.get('first_run_done', False)
-        is_jable_site = any(t['site'] == 'JableTV' for t in targets)
 
         self._set_status('st_scanning', ACCENT)
         date_summary = ', '.join(
@@ -1555,7 +1538,7 @@ class SmallToolWorker:
                             self._log(f'    [SKIP] no date ({rel_text!r}): {vurl}')
                             consecutive_skips += 1
                             if consecutive_skips >= 10:
-                                self._log(f'  10 consecutive skips — moving to next category.')
+                                self._log('  10 consecutive skips — moving to next category.')
                                 reached_baseline = True
                                 break
                             continue
@@ -1581,7 +1564,7 @@ class SmallToolWorker:
                             self._log(f'    [SKIP] no confirmed date ({rel_text!r}): {vurl}')
                             consecutive_skips += 1
                             if consecutive_skips >= 10:
-                                self._log(f'  10 consecutive skips — moving to next category.')
+                                self._log('  10 consecutive skips — moving to next category.')
                                 reached_baseline = True
                                 break
                             continue
@@ -1594,7 +1577,7 @@ class SmallToolWorker:
                                 reason='before-baseline', video=v)
                             consecutive_skips += 1
                             if consecutive_skips >= 10:
-                                self._log(f'  10 consecutive skips — moving to next category.')
+                                self._log('  10 consecutive skips — moving to next category.')
                                 reached_baseline = True
                                 break
                             continue
@@ -1674,7 +1657,7 @@ class SmallToolWorker:
                     break
 
         if not all_new_videos:
-            self._log(f'No new videos found.')
+            self._log('No new videos found.')
             if scan_blocked or scan_failed or not scan_had_success:
                 self._log('[WARN] Scan incomplete — will retry before marking first run done.')
                 return False
@@ -4492,9 +4475,9 @@ class SmallToolApp(ctk.CTk):
 
     def _auto_start_worker(self):
         if not self._is_closing:
-            self._start_worker(auto_start=True)
+            self._start_worker()
 
-    def _start_worker(self, auto_start=False):
+    def _start_worker(self):
         folder = self._prepare_output_folder()
         if not folder:
             return

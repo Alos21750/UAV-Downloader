@@ -11,14 +11,13 @@ selector, nav/action buttons, scrollbar slider).
 """
 from __future__ import annotations
 
-import sys
 import tkinter as tk
 import tkinter.font as tkfont
 
 from uav_downloader.i18n.locales import T, ui_font
 from uav_downloader.ui.settings_view import (
     AppearanceModeTracker, CanvasButton, FlatDropdown, FlatEntry, FlatFrame,
-    NativeScrollArea, SlimScrollbar, ThemedLabel, _mode, _px,
+    NativeScrollArea, ThemedLabel, _mode, _px,
     _round_rect_points, px_font, resolve,
 )
 from uav_downloader.ui.theme import (

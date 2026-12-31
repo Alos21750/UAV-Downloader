@@ -747,11 +747,6 @@ def refresh_system_proxy():
     return display_url, status
 
 
-def refresh_windows_proxy():
-    """Compatibility alias for callers that name the Windows source."""
-    return refresh_system_proxy()
-
-
 def _get_cached_system_proxy():
     global _system_proxy_cache
     if _system_proxy_cache is _PROXY_UNSET:

@@ -24,7 +24,6 @@ def _treeview_list():
     actions, thumbs = [], []
     view = DownloadListView(
         root,
-        row_formatter=lambda row: row,
         on_action=lambda action, url: actions.append((action, url)),
         on_thumbnail=lambda url, thumb, site: thumbs.append((url, thumb, site)),
         state_colors={'下載中': ('#C83E4B', '#F0525D'),
