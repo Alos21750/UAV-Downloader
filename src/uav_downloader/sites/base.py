@@ -15,14 +15,12 @@ try:
     _use_cffi = True
 except Exception:
     _use_cffi = False
-import urllib.request
 import m3u8
 from uav_downloader.core import config, hls_cache
 from uav_downloader.core.storage import StorageWriteError, storage_open
 from Crypto.Cipher import AES
 from uav_downloader.core.config import headers
 import concurrent.futures
-import copy
 import time
 import subprocess
 import shutil
@@ -679,7 +677,6 @@ def _http_get(url, headers=None, timeout=20, stream=False, cancel_check=None):
 
 class M3U8Crawler:
     """A base class for all m3u8 crawl website tools."""
-    skip_pattern = False
     segment_worker_cap = None
     respect_segment_denials = False
     segment_retry_rounds = 6
@@ -837,8 +834,6 @@ class M3U8Crawler:
     def _get_image_savename(self):
         if self._imageUrl is None: return None
         return os.path.join(self._dest_folder, self._targetName + ".jpg")
-
-    def get_url_full(self): return self._url
 
     def is_target_video_exist(self):
         return os.path.exists(self._get_video_savename())
@@ -1500,21 +1495,6 @@ class M3U8Crawler:
             try: proc.kill()
             except Exception: pass
         print("\n下載已取消", flush=True)
-
-    def begin_concurrent_download(self):
-        self._t_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        self._t_future = self._t_executor.submit(self.start_download)
-
-    def is_concurrent_dowload_completed(self):
-        if not self._t_future or not self._t_future.done():
-            return False
-        self._t_future = None
-        return True
-
-    def end_concurrent_download(self):
-        if self._t_executor:
-            self._t_executor.shutdown(wait=False)
-            self._t_executor = None
 
 
 class SiteUrlList_M3U8:

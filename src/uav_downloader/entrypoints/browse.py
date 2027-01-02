@@ -4,7 +4,6 @@
 
 import ctypes
 import multiprocessing
-import sys
 
 if __name__ == '__main__':
     # PyInstaller replaces this with an early child-process dispatcher.  It
@@ -34,13 +33,11 @@ except Exception:
 from uav_downloader.cli.args import av_recommand, get_parser
 from uav_downloader import sites as M3U8Sites
 
-# Use modern CustomTkinter GUI by default; fall back to basic tkinter if unavailable
+# Use the native Tk GUI by default; fall back to legacy tkinter if unavailable
 try:
     from uav_downloader.apps.browse import gui_modern_main as _gui_main
-    _USE_MODERN = True
 except ImportError:
     from uav_downloader.legacy.gui import gui_main as _gui_main
-    _USE_MODERN = False
 
 def main():
     url_arg = ""
@@ -56,12 +53,7 @@ def main():
         result = M3U8Sites.consoles_main(
             url_arg, args.output, args.max_workers_per_video)
         return 0 if result is None else int(result)
-    elif _USE_MODERN:
-        _gui_main(url_arg, args.output)
-    else:
-        from uav_downloader.legacy.gui import gui_main
-        gui_main(url_arg, args.output)
-
+    _gui_main(url_arg, args.output)
     return 0
 
 

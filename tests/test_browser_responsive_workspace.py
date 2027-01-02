@@ -8,18 +8,17 @@ from unittest.mock import Mock
 
 import pytest
 
-ctk = pytest.importorskip("customtkinter")
 from uav_downloader.apps.browse import ModernApp, T
 
 
 def _browse_geometry():
-    root = ctk.CTk()
+    root = tk.Tk()
     root.withdraw()
     try:
         root.overrideredirect(True)
         root.attributes("-alpha", 0)
         root.geometry("980x680+4000+3000")
-        tab = ctk.CTkFrame(root)
+        tab = tk.Frame(root)
         tab.pack(fill="both", expand=True)
         app = Mock(_site_key="Hanime1", _tab_frames={"browse": tab})
         app._sync_hanime_filter_button_visibility.side_effect = (
@@ -51,7 +50,8 @@ def _browse_geometry():
 
 
 def _submit_controls():
-    root = ctk.CTk()
+    from uav_downloader.ui.settings_view import CanvasButton, FlatEntry
+    root = tk.Tk()
     root.withdraw()
     try:
         app = Mock(_dest="download", _url_input="", _dl_filter="all", _dl_query="saved",
@@ -63,14 +63,14 @@ def _submit_controls():
                 yield child
                 yield from widgets(child)
         controls = list(widgets(root))
-        entry = next(w for w in controls if isinstance(w, ctk.CTkEntry)
-                     and w.cget("textvariable") is app._dl_url_var)
-        submit = next(w for w in controls if isinstance(w, ctk.CTkButton)
-                      and w.cget("text") == T("download_btn"))
-        assert entry.master is submit.master
-        assert entry._entry.bind("<Return>")
+        entry = next(w for w in controls if isinstance(w, FlatEntry)
+                     and w._var is app._dl_url_var)
+        submit = next(w for w in controls if isinstance(w, CanvasButton)
+                      and w._text == T("download_btn"))
+        assert entry.master.master is submit.master
+        assert entry.bind("<Return>")
         assert app._dl_search_entry.get() == "saved"
-        assert app._dl_search_entry._entry.bind("<Escape>")
+        assert app._dl_search_entry.bind("<Escape>")
         app._dl_search_var.set("updated")
         app._on_queue_search.assert_called_once()
         submit.invoke()
@@ -80,6 +80,11 @@ def _submit_controls():
 
 
 def _watcher_log_scroll():
+    try:
+        import customtkinter as ctk
+    except ImportError as exc:
+        print(f"customtkinter unavailable: {exc}", file=sys.stderr)
+        sys.exit(77)
     from collections import deque
     from threading import Lock
     from types import SimpleNamespace
@@ -112,7 +117,7 @@ def _watcher_log_scroll():
         root.update_idletasks()
         assert box.yview()[1] == 1.0
         assert box.get("1.0", "end").count("latest\n") == 50
-        assert box.cget("state") == "disabled"
+        assert box._textbox.cget("state") == "disabled"
     finally:
         root.destroy()
 

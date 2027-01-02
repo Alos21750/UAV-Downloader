@@ -2,11 +2,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from uav_downloader.apps import browse, watch
-from uav_downloader.ui import translation_settings
+from uav_downloader.apps import watch
 
 
-@pytest.mark.parametrize('surface', [browse, watch, translation_settings])
+@pytest.mark.parametrize('surface', [watch])
 def test_scroll_event_ignores_unresolved_tcl_paths_but_keeps_children(surface):
     frame_type = surface.ScrollableFrame
     frame = object.__new__(frame_type)

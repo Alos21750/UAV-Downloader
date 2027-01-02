@@ -6,10 +6,7 @@ import tkinter as tk
 from tkinter import messagebox
 from typing import Callable, Optional
 
-import customtkinter as ctk
-from uav_downloader.ui.scroll import ScrollableFrame
-
-from uav_downloader.i18n.locales import T, ui_font
+from uav_downloader.i18n.locales import T
 from uav_downloader.subtitles.settings import (
     ANTHROPIC,
     GEMINI,
@@ -22,17 +19,17 @@ from uav_downloader.subtitles.settings import (
     get_translation_settings,
     save_translation_profile,
 )
+from uav_downloader.ui.appearance import AppearanceModeTracker
+from uav_downloader.ui.settings_view import (
+    CanvasButton, Card, FlatDropdown, FlatEntry, FlatFrame, NativeScrollArea,
+    ThemedLabel, _px, _scale, px_font, resolve,
+)
 from uav_downloader.ui.theme import (
-    ACCENT,
-    ACCENT_HOVER,
     BG_CARD,
-    BG_CARD_HOVER,
     BG_DARK,
     BG_INPUT,
     BORDER,
     BORDER_CARD,
-    BORDER_HOVER,
-    CARD_RADIUS,
     CONTROL_RADIUS,
     SUCCESS,
     TEXT_DIM,
@@ -140,7 +137,7 @@ def _provider_from_label(label: str) -> str:
     return by_label.get(str(label or ""), LOCAL)
 
 
-class TranslationSettingsDialog(ctk.CTkToplevel):
+class TranslationSettingsDialog(tk.Toplevel):
     """Modal translation provider editor shared by both desktop entrypoints."""
 
     def __init__(
@@ -153,351 +150,283 @@ class TranslationSettingsDialog(ctk.CTkToplevel):
         self._on_saved = on_saved
         self._provider = get_translation_settings().provider
         self._key_source = "none"
+        self._themed = []
+        self._appearance_cb = None
 
         self.title(T("translation_dialog_title"))
-        self.configure(fg_color=BG_DARK)
+        self.configure(bg=resolve(BG_DARK))
         self.geometry(self._initial_geometry(parent))
-        self.minsize(600, 520)
+        self.minsize(_px(self, 600), _px(self, 520))
         self.transient(parent)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
 
         self._build()
         self._load_provider(self._provider)
+        try:
+            self._appearance_cb = self._on_appearance_changed
+            AppearanceModeTracker.add(self._appearance_cb, self)
+        except Exception:
+            self._appearance_cb = None
         self.after_idle(self._finish_open)
 
     def _initial_geometry(self, parent) -> str:
         try:
-            screen_w = int(parent.winfo_screenwidth())
-            screen_h = int(parent.winfo_screenheight())
+            scale = max(_scale(self), 0.5)
+            screen_w = int(parent.winfo_screenwidth() / scale)
+            screen_h = int(parent.winfo_screenheight() / scale)
         except (AttributeError, tk.TclError):
-            screen_w, screen_h = 1280, 800
+            scale, screen_w, screen_h = 1.0, 1280, 800
         width = min(720, max(600, screen_w - 48))
         height = min(720, max(520, screen_h - 80))
-        return f"{width}x{height}"
+        # Match CTkToplevel's DPI scaling: geometry is expressed in logical
+        # pixels while the native widgets below scale with ``_px``.
+        self._target_width = int(round(width * scale))
+        self._target_height = int(round(height * scale))
+        return f"{self._target_width}x{self._target_height}"
 
     def _finish_open(self):
         try:
             self.update_idletasks()
-            x = max(0, (self.winfo_screenwidth() - self.winfo_width()) // 2)
-            y = max(0, (self.winfo_screenheight() - self.winfo_height()) // 3)
+            # ``after_idle`` can fire before the window is mapped; winfo_width()
+            # is still 1 then, which would mis-center the dialog off-screen.
+            width = max(self.winfo_width(), getattr(self, "_target_width", 1))
+            height = max(self.winfo_height(), getattr(self, "_target_height", 1))
+            x = max(0, (self.winfo_screenwidth() - width) // 2)
+            y = max(0, (self.winfo_screenheight() - height) // 3)
             self.geometry(f"+{x}+{y}")
             self.grab_set()
             self.focus_force()
         except tk.TclError:
             pass
 
-    def _build(self):
-        font = ui_font()
+    # ── native widget helpers ───────────────────────────────────────
+    def _reg(self, widget):
+        self._themed.append(widget)
+        return widget
 
-        header = ctk.CTkFrame(
-            self, fg_color=BG_CARD, corner_radius=0, height=82)
+    def _frame(self, parent, *, bg_token=BG_CARD, **kw):
+        return self._reg(FlatFrame(parent, bg_token=bg_token, **kw))
+
+    def _label(self, parent, text="", *, color=TEXT_SEC, size=10, bold=False,
+               bg_token=BG_CARD, wrap=0, justify="left", anchor="w", **kw):
+        return self._reg(ThemedLabel(
+            parent, text=text, text_color=color, bg_token=bg_token,
+            font=px_font(self, size, bold),
+            wraplength=_px(self, wrap) if wrap else 0,
+            justify=justify, anchor=anchor, **kw))
+
+    def _button(self, parent, text, command, *, width=98, height=38,
+                kind="secondary", bg_token=BG_CARD, size=10, bold=False,
+                text_color=None):
+        return self._reg(CanvasButton(
+            parent, text=text, command=command, width=width, height=height,
+            kind=kind, bg_token=bg_token, size=size, bold=bold,
+            text_color=text_color, radius=CONTROL_RADIUS))
+
+    def _entry(self, parent, var, *, height=36, **kw):
+        box = self._frame(parent, bg_token=BG_INPUT,
+                          height=_px(self, height))
+        box.pack_propagate(False)
+        entry = self._reg(FlatEntry(
+            box, var=var, bg_token=BG_INPUT, fg_token=TEXT_PRI,
+            border_token=BORDER, size=10, **kw))
+        entry.pack(fill="both", expand=True)
+        return box, entry
+
+    def _dropdown(self, parent, *, variable, values, command=None,
+                  width=180, height=36, parent_bg=BG_CARD, size=10):
+        return self._reg(FlatDropdown(
+            parent, values=values, variable=variable, command=command,
+            width=width, height=height, parent_bg=parent_bg,
+            bg_token=BG_INPUT, size=size))
+
+    def _card(self, parent):
+        return self._reg(Card(parent, bg_token=BG_CARD,
+                              border_token=BORDER_CARD))
+
+    def _on_appearance_changed(self, _mode_name=None):
+        try:
+            self.after_idle(self._apply_theme)
+        except tk.TclError:
+            pass
+
+    def _apply_theme(self):
+        try:
+            self.configure(bg=resolve(BG_DARK))
+        except tk.TclError:
+            return
+        alive = []
+        for widget in list(self._themed):
+            try:
+                if widget.winfo_exists():
+                    widget.apply_theme()
+                    alive.append(widget)
+            except tk.TclError:
+                pass
+        self._themed = alive
+
+    def destroy(self):
+        if self._appearance_cb is not None:
+            try:
+                AppearanceModeTracker.remove(self._appearance_cb)
+            except Exception:
+                pass
+            self._appearance_cb = None
+        super().destroy()
+
+    def _build(self):
+        header = self._frame(self, bg_token=BG_CARD, height=_px(self, 82))
         header.pack(fill="x")
         header.pack_propagate(False)
-        ctk.CTkLabel(
-            header,
-            text=T("translation_dialog_title"),
-            text_color=TEXT_PRI,
-            font=(font, 18, "bold"),
-        ).pack(anchor="w", padx=24, pady=(15, 2))
-        ctk.CTkLabel(
-            header,
-            text=T("translation_dialog_subtitle"),
-            text_color=TEXT_DIM,
-            font=(font, 10),
-        ).pack(anchor="w", padx=24)
+        self._label(header, T("translation_dialog_title"),
+                    color=TEXT_PRI, size=18, bold=True,
+                    bg_token=BG_CARD, anchor="w").pack(
+                        anchor="w", padx=_px(self, 24), pady=(_px(self, 15), _px(self, 2)))
+        self._label(header, T("translation_dialog_subtitle"),
+                    color=TEXT_DIM, size=10, bg_token=BG_CARD).pack(
+                        anchor="w", padx=_px(self, 24))
 
-        body = ScrollableFrame(
-            self,
-            fg_color=BG_DARK,
-            corner_radius=0,
-            scrollbar_button_color=BORDER,
-            scrollbar_button_hover_color=BORDER_HOVER,
-        )
+        body = NativeScrollArea(self, bg_token=BG_DARK)
         body.pack(fill="both", expand=True)
-        content = ctk.CTkFrame(body, fg_color="transparent")
-        content.pack(fill="x", padx=24, pady=20)
+        content = self._frame(body.content, bg_token=BG_DARK)
+        content.pack(fill="x", padx=_px(self, 24), pady=_px(self, 20))
 
-        source_card = ctk.CTkFrame(
-            content,
-            fg_color=BG_CARD,
-            corner_radius=CARD_RADIUS,
-            border_width=1,
-            border_color=BORDER_CARD,
-        )
+        source_card = self._card(content)
         source_card.pack(fill="x")
-        ctk.CTkLabel(
-            source_card,
-            text=T("translation_source_title"),
-            text_color=TEXT_PRI,
-            font=(font, 13, "bold"),
-        ).pack(anchor="w", padx=18, pady=(16, 3))
-        ctk.CTkLabel(
-            source_card,
-            text=T("translation_source_desc"),
-            text_color=TEXT_DIM,
-            font=(font, 10),
-            wraplength=_DIALOG_TEXT_WRAP,
-            justify="left",
-        ).pack(anchor="w", padx=18, pady=(0, 12))
+        self._label(source_card, T("translation_source_title"),
+                    color=TEXT_PRI, size=13, bold=True,
+                    bg_token=BG_CARD).pack(
+                        anchor="w", padx=_px(self, 18), pady=(_px(self, 16), _px(self, 3)))
+        self._label(source_card, T("translation_source_desc"),
+                    color=TEXT_DIM, size=10, bg_token=BG_CARD,
+                    wrap=_DIALOG_TEXT_WRAP).pack(
+                        anchor="w", padx=_px(self, 18), pady=(0, _px(self, 12)))
 
-        self._provider_var = ctk.StringVar()
-        ctk.CTkOptionMenu(
-            source_card,
-            variable=self._provider_var,
-            values=_provider_labels(),
-            command=self._on_provider_change,
-            height=38,
-            corner_radius=CONTROL_RADIUS,
-            fg_color=BG_INPUT,
-            button_color=BORDER_HOVER,
-            button_hover_color=ACCENT,
-            text_color=TEXT_PRI,
-            dropdown_fg_color=BG_CARD,
-            dropdown_hover_color=BG_CARD_HOVER,
-            dropdown_text_color=TEXT_PRI,
-            font=(font, 11),
-            dropdown_font=(font, 11),
-        ).pack(fill="x", padx=18, pady=(0, 18))
+        self._provider_var = tk.StringVar()
+        provider_menu = self._dropdown(
+            source_card, variable=self._provider_var,
+            values=_provider_labels(), command=self._on_provider_change,
+            width=420, height=38, parent_bg=BG_CARD, size=11)
+        provider_menu.pack(fill="x", padx=_px(self, 18), pady=(0, _px(self, 18)))
 
-        self._local_card = ctk.CTkFrame(
-            content,
-            fg_color=BG_CARD,
-            corner_radius=CARD_RADIUS,
-            border_width=1,
-            border_color=BORDER_CARD,
-        )
-        ctk.CTkLabel(
-            self._local_card,
-            text=T("translation_local_title"),
-            text_color=TEXT_PRI,
-            font=(font, 13, "bold"),
-        ).pack(anchor="w", padx=18, pady=(16, 4))
-        ctk.CTkLabel(
-            self._local_card,
-            text=T("translation_local_desc"),
-            text_color=TEXT_SEC,
-            font=(font, 10),
-            wraplength=_DIALOG_TEXT_WRAP,
-            justify="left",
-        ).pack(anchor="w", padx=18, pady=(0, 16))
+        self._local_card = self._card(content)
+        self._label(self._local_card, T("translation_local_title"),
+                    color=TEXT_PRI, size=13, bold=True,
+                    bg_token=BG_CARD).pack(
+                        anchor="w", padx=_px(self, 18), pady=(_px(self, 16), _px(self, 4)))
+        self._label(self._local_card, T("translation_local_desc"),
+                    color=TEXT_SEC, size=10, bg_token=BG_CARD,
+                    wrap=_DIALOG_TEXT_WRAP).pack(
+                        anchor="w", padx=_px(self, 18), pady=(0, _px(self, 16)))
 
-        self._cloud_card = ctk.CTkFrame(
-            content,
-            fg_color=BG_CARD,
-            corner_radius=CARD_RADIUS,
-            border_width=1,
-            border_color=BORDER_CARD,
-        )
+        self._cloud_card = self._card(content)
+        self._cloud_card.grid_columnconfigure(0, minsize=_px(self, 118))
         self._cloud_card.grid_columnconfigure(1, weight=1)
 
-        ctk.CTkLabel(
-            self._cloud_card,
-            text=T("translation_cloud_privacy"),
-            text_color=TEXT_PRI,
-            font=(font, 10, "bold"),
-            wraplength=_DIALOG_TEXT_WRAP,
-            justify="left",
-        ).grid(
-            row=0, column=0, columnspan=3, sticky="w",
-            padx=18, pady=(16, 4))
-        ctk.CTkLabel(
-            self._cloud_card,
-            text=T("translation_cloud_policy_notice"),
-            text_color=WARNING,
-            font=(font, 9),
-            wraplength=_DIALOG_TEXT_WRAP,
-            justify="left",
-        ).grid(
-            row=1, column=0, columnspan=3, sticky="w",
-            padx=18, pady=(0, 14))
+        self._label(self._cloud_card, T("translation_cloud_privacy"),
+                    color=TEXT_PRI, size=10, bold=True,
+                    bg_token=BG_CARD, wrap=_DIALOG_TEXT_WRAP).grid(
+                        row=0, column=0, columnspan=3, sticky="w",
+                        padx=_px(self, 18), pady=(_px(self, 16), _px(self, 4)))
+        self._label(self._cloud_card, T("translation_cloud_policy_notice"),
+                    color=WARNING, size=9, bg_token=BG_CARD,
+                    wrap=_DIALOG_TEXT_WRAP).grid(
+                        row=1, column=0, columnspan=3, sticky="w",
+                        padx=_px(self, 18), pady=(0, _px(self, 14)))
 
-        self._url_label = ctk.CTkLabel(
-            self._cloud_card,
-            text=T("translation_base_url_label"),
-            text_color=TEXT_SEC,
-            font=(font, 10, "bold"),
-            width=110,
-            anchor="w",
-        )
+        self._url_label = self._label(
+            self._cloud_card, T("translation_base_url_label"),
+            color=TEXT_SEC, size=10, bold=True, bg_token=BG_CARD)
         self._url_label.grid(
-            row=2, column=0, sticky="w", padx=(18, 8), pady=5)
-        self._base_url_var = ctk.StringVar()
-        self._base_url_entry = ctk.CTkEntry(
-            self._cloud_card,
-            textvariable=self._base_url_var,
-            height=36,
-            corner_radius=CONTROL_RADIUS,
-            fg_color=BG_INPUT,
-            border_color=BORDER,
-            border_width=1,
-            text_color=TEXT_PRI,
-            font=(font, 10),
-        )
-        self._base_url_entry.grid(
+            row=2, column=0, sticky="w", padx=(_px(self, 18), _px(self, 8)),
+            pady=_px(self, 5))
+        self._base_url_var = tk.StringVar()
+        url_box, self._base_url_entry = self._entry(
+            self._cloud_card, self._base_url_var, height=36)
+        url_box.grid(
             row=2, column=1, columnspan=2, sticky="ew",
-            padx=(0, 18), pady=5)
+            padx=(0, _px(self, 18)), pady=_px(self, 5))
 
-        ctk.CTkLabel(
-            self._cloud_card,
-            text=T("translation_model_label"),
-            text_color=TEXT_SEC,
-            font=(font, 10, "bold"),
-            width=110,
-            anchor="w",
-        ).grid(row=3, column=0, sticky="w", padx=(18, 8), pady=5)
-        self._model_var = ctk.StringVar()
-        ctk.CTkEntry(
-            self._cloud_card,
-            textvariable=self._model_var,
-            height=36,
-            corner_radius=CONTROL_RADIUS,
-            fg_color=BG_INPUT,
-            border_color=BORDER,
-            border_width=1,
-            text_color=TEXT_PRI,
-            font=(font, 10),
-        ).grid(
+        self._label(self._cloud_card, T("translation_model_label"),
+                    color=TEXT_SEC, size=10, bold=True,
+                    bg_token=BG_CARD).grid(
+                        row=3, column=0, sticky="w",
+                        padx=(_px(self, 18), _px(self, 8)), pady=_px(self, 5))
+        self._model_var = tk.StringVar()
+        model_box, _model_entry = self._entry(
+            self._cloud_card, self._model_var, height=36)
+        model_box.grid(
             row=3, column=1, columnspan=2, sticky="ew",
-            padx=(0, 18), pady=5)
+            padx=(0, _px(self, 18)), pady=_px(self, 5))
 
-        ctk.CTkLabel(
-            self._cloud_card,
-            text=T("translation_api_key_label"),
-            text_color=TEXT_SEC,
-            font=(font, 10, "bold"),
-            width=110,
-            anchor="w",
-        ).grid(row=4, column=0, sticky="w", padx=(18, 8), pady=5)
-        self._api_key_var = ctk.StringVar()
-        self._api_key_entry = ctk.CTkEntry(
-            self._cloud_card,
-            textvariable=self._api_key_var,
-            placeholder_text=T("translation_api_key_placeholder"),
-            show="•",
-            height=36,
-            corner_radius=CONTROL_RADIUS,
-            fg_color=BG_INPUT,
-            border_color=BORDER,
-            border_width=1,
-            text_color=TEXT_PRI,
-            font=(font, 10),
-        )
-        self._api_key_entry.grid(
-            row=4, column=1, sticky="ew", padx=(0, 8), pady=5)
-        self._clear_key_btn = ctk.CTkButton(
-            self._cloud_card,
-            text=T("translation_clear_key"),
-            width=78,
-            height=34,
-            corner_radius=CONTROL_RADIUS,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDER_HOVER,
-            hover_color=BG_CARD_HOVER,
-            text_color=TEXT_SEC,
-            font=(font, 9),
-            command=self._clear_key,
-        )
+        self._label(self._cloud_card, T("translation_api_key_label"),
+                    color=TEXT_SEC, size=10, bold=True,
+                    bg_token=BG_CARD).grid(
+                        row=4, column=0, sticky="w",
+                        padx=(_px(self, 18), _px(self, 8)), pady=_px(self, 5))
+        self._api_key_var = tk.StringVar()
+        key_box, _api_key_entry = self._entry(
+            self._cloud_card, self._api_key_var, height=36,
+            placeholder=T("translation_api_key_placeholder"), show="•")
+        key_box.grid(row=4, column=1, sticky="ew",
+                     padx=(0, _px(self, 8)), pady=_px(self, 5))
+        self._clear_key_btn = self._button(
+            self._cloud_card, T("translation_clear_key"), self._clear_key,
+            width=78, height=34, bg_token=BG_CARD, size=9,
+            text_color=TEXT_SEC)
         self._clear_key_btn.grid(
-            row=4, column=2, sticky="e", padx=(0, 18), pady=5)
+            row=4, column=2, sticky="e", padx=(0, _px(self, 18)),
+            pady=_px(self, 5))
 
-        self._key_status = ctk.CTkLabel(
-            self._cloud_card,
-            text="",
-            text_color=TEXT_DIM,
-            font=(font, 9),
-            anchor="w",
-            wraplength=_DIALOG_FIELD_HELP_WRAP,
-            justify="left",
-        )
+        self._key_status = self._label(
+            self._cloud_card, "", color=TEXT_DIM, size=9,
+            bg_token=BG_CARD, wrap=_DIALOG_FIELD_HELP_WRAP)
         self._key_status.grid(
             row=5, column=1, columnspan=2, sticky="w",
-            padx=(0, 18), pady=(0, 7))
+            padx=(0, _px(self, 18)), pady=(0, _px(self, 7)))
 
-        self._compatible_frame = ctk.CTkFrame(
-            self._cloud_card, fg_color="transparent")
+        self._compatible_frame = self._frame(
+            self._cloud_card, bg_token=BG_CARD)
+        self._compatible_frame.grid_columnconfigure(0, minsize=_px(self, 118))
         self._compatible_frame.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(
-            self._compatible_frame,
-            text=T("translation_compatible_preset"),
-            text_color=TEXT_SEC,
-            font=(font, 10, "bold"),
-            width=110,
-            anchor="w",
-        ).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=5)
-        self._preset_var = ctk.StringVar(
+        self._label(self._compatible_frame, T("translation_compatible_preset"),
+                    color=TEXT_SEC, size=10, bold=True,
+                    bg_token=BG_CARD).grid(
+                        row=0, column=0, sticky="w",
+                        padx=(0, _px(self, 8)), pady=_px(self, 5))
+        self._preset_var = tk.StringVar(
             value=T("translation_compatible_custom"))
-        ctk.CTkOptionMenu(
-            self._compatible_frame,
-            variable=self._preset_var,
-            values=[
-                T("translation_compatible_custom"),
-                *_COMPATIBLE_PRESETS.keys(),
-            ],
-            command=self._on_preset,
-            height=34,
-            corner_radius=CONTROL_RADIUS,
-            fg_color=BG_INPUT,
-            button_color=BORDER_HOVER,
-            button_hover_color=ACCENT,
-            text_color=TEXT_PRI,
-            dropdown_fg_color=BG_CARD,
-            dropdown_hover_color=BG_CARD_HOVER,
-            dropdown_text_color=TEXT_PRI,
-            font=(font, 10),
-            dropdown_font=(font, 10),
-        ).grid(row=0, column=1, sticky="ew", pady=5)
-        ctk.CTkLabel(
-            self._compatible_frame,
-            text=T("translation_compatible_help"),
-            text_color=TEXT_DIM,
-            font=(font, 9),
-            wraplength=_DIALOG_FIELD_HELP_WRAP,
-            justify="left",
-        ).grid(row=1, column=1, sticky="w", pady=(0, 6))
+        preset_menu = self._dropdown(
+            self._compatible_frame, variable=self._preset_var,
+            values=[T("translation_compatible_custom"), *_COMPATIBLE_PRESETS.keys()],
+            command=self._on_preset, width=260, height=34,
+            parent_bg=BG_CARD, size=10)
+        preset_menu.grid(row=0, column=1, sticky="ew", pady=_px(self, 5))
+        self._label(self._compatible_frame, T("translation_compatible_help"),
+                    color=TEXT_DIM, size=9, bg_token=BG_CARD,
+                    wrap=_DIALOG_FIELD_HELP_WRAP).grid(
+                        row=1, column=1, sticky="w", pady=(0, _px(self, 6)))
         self._compatible_frame.grid(
             row=6, column=0, columnspan=3, sticky="ew",
-            padx=18, pady=(0, 8))
+            padx=_px(self, 18), pady=(0, _px(self, 8)))
 
-        self._inline_status = ctk.CTkLabel(
-            content,
-            text="",
-            text_color=TEXT_DIM,
-            font=(font, 10, "bold"),
-            wraplength=_DIALOG_INLINE_WRAP,
-            justify="left",
-        )
-        self._inline_status.pack(anchor="w", pady=(12, 0))
+        self._inline_status = self._label(
+            content, "", color=TEXT_DIM, size=10, bold=True,
+            bg_token=BG_DARK, wrap=_DIALOG_INLINE_WRAP)
+        self._inline_status.pack(anchor="w", pady=(_px(self, 12), 0))
 
-        footer = ctk.CTkFrame(self, fg_color=BG_CARD, corner_radius=0)
+        footer = self._frame(self, bg_token=BG_CARD)
         footer.pack(fill="x")
-        ctk.CTkButton(
-            footer,
-            text=T("translation_close"),
-            width=98,
-            height=38,
-            corner_radius=CONTROL_RADIUS,
-            fg_color="transparent",
-            border_width=1,
-            border_color=BORDER_HOVER,
-            hover_color=BG_CARD_HOVER,
-            text_color=TEXT_PRI,
-            font=(font, 10),
-            command=self.destroy,
-        ).pack(side="right", padx=(8, 20), pady=14)
-        self._save_btn = ctk.CTkButton(
-            footer,
-            text=T("translation_save_replace"),
-            width=142,
-            height=38,
-            corner_radius=CONTROL_RADIUS,
-            fg_color=ACCENT,
-            hover_color=ACCENT_HOVER,
-            text_color=WHITE,
-            font=(font, 10, "bold"),
-            command=self._save,
-        )
-        self._save_btn.pack(side="right", pady=14)
+        self._button(footer, T("translation_close"), self.destroy,
+                     width=98, height=38, bg_token=BG_CARD, size=10,
+                     text_color=TEXT_PRI).pack(
+                         side="right", padx=(_px(self, 8), _px(self, 20)),
+                         pady=_px(self, 14))
+        self._save_btn = self._button(
+            footer, T("translation_save_replace"), self._save,
+            width=142, height=38, kind="primary", bg_token=BG_CARD,
+            size=10, bold=True, text_color=WHITE)
+        self._save_btn.pack(side="right", pady=_px(self, 14))
 
     def _on_provider_change(self, label: str):
         self._load_provider(_provider_from_label(label))
@@ -513,13 +442,13 @@ class TranslationSettingsDialog(ctk.CTkToplevel):
         if provider == LOCAL:
             self._cloud_card.pack_forget()
             self._local_card.pack(
-                fill="x", pady=(14, 0), before=self._inline_status)
+                fill="x", pady=(_px(self, 14), 0), before=self._inline_status)
             self._save_btn.configure(text=T("translation_use_local"))
             return
 
         self._local_card.pack_forget()
         self._cloud_card.pack(
-            fill="x", pady=(14, 0), before=self._inline_status)
+            fill="x", pady=(_px(self, 14), 0), before=self._inline_status)
         self._save_btn.configure(text=T("translation_save_replace"))
         self._base_url_var.set(settings.base_url)
         self._model_var.set(settings.model)

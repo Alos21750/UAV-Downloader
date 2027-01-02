@@ -296,7 +296,7 @@ def test_both_apps_expose_shared_recognition_quality_without_squeezing_copy():
     modern_ui = inspect.getsource(gui_modern.ModernApp._build_settings_tab)
     smalltool_ui = inspect.getsource(jable_smalltool.SmallToolApp._build_ui)
 
-    assert 'self._recognition_quality_var = ctk.StringVar(' in modern_ui
+    assert 'self._recognition_quality_var = tk.StringVar(' in modern_ui
     assert 'wraplength=SETTINGS_INLINE_HELP_WRAP' in modern_ui
     assert 'self._recognition_quality_var = tk.StringVar(' in smalltool_ui
     assert "wraplength=286" in smalltool_ui
@@ -363,7 +363,7 @@ def test_modern_concurrency_is_editable_persisted_and_clamped(monkeypatch):
     footer_source = inspect.getsource(
         gui_modern.ModernApp._refresh_downloads)
     assert 'config.get_download_concurrency()' in init_source
-    assert 'self._conc_entry = ctk.CTkEntry(' in settings_source
+    assert 'self._conc_entry = v.entry(' in settings_source
     assert "self._conc_entry.bind('<Return>'" in settings_source
     assert "'subtitle_queue_status'" in footer_source
 
@@ -409,7 +409,9 @@ def test_both_apps_expose_and_persist_per_video_worker_limit(monkeypatch):
     assert gui_modern.SETTINGS_INLINE_HELP_WRAP <= 620
     assert modern_ui.count(
         'wraplength=SETTINGS_INLINE_HELP_WRAP') == 5
-    assert modern_ui.count("justify='left', anchor='w'") >= 4
+    from uav_downloader.ui.settings_view import SettingsView
+    assert "justify='left', anchor='w'" in inspect.getsource(
+        SettingsView.label)
 
     class _Var:
         def __init__(self, value):

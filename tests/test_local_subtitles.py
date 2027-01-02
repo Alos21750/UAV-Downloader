@@ -6,8 +6,6 @@ import threading
 import time
 import types
 
-import pytest
-
 
 def _stub_runtime_dependency(name, factory=None):
     try:

@@ -4,15 +4,13 @@
 
 
 # A restrained graphite / warm-paper palette with one vermilion brand accent.
-# CustomTkinter resolves every (light, dark) tuple automatically.
+# Theme values are (light, dark) tuples; native views resolve them per mode.
 ACCENT = ('#C83E4B', '#F0525D')
 ACCENT_HOVER = ('#B23441', '#D9444F')
 ACCENT_DIM = ('#F8E7E9', '#2B171B')
 
 SUCCESS = ('#2F7D4E', '#4FBA78')
-SUCCESS_DIM = ('#E6F1EA', '#15261B')
 WARNING = ('#A76812', '#DEA23C')
-WARNING_DIM = ('#F7EEDC', '#2A2112')
 ERROR_C = ('#B63B47', '#EA6A75')
 ERROR_DIM = ('#F8E7E9', '#2B171B')
 
@@ -28,7 +26,6 @@ BG_BADGE = ('#ECE9E4', '#242328')
 TEXT_PRI = ('#1B1817', '#F5F2EF')
 TEXT_SEC = ('#68615D', '#B7B0AB')
 TEXT_DIM = ('#706B66', '#A5ABB5')
-TEXT_LINK = ('#B23441', '#F07A82')
 
 BORDER = ('#E1DDD7', '#2B2A2E')
 BORDER_HOVER = ('#CEC8C0', '#403E44')
@@ -40,7 +37,7 @@ CONTROL_RADIUS = 8
 
 
 def color_for_mode(token, mode='dark'):
-    """Resolve a CustomTkinter color tuple for plain Tk fallback widgets."""
+    """Resolve a (light, dark) theme tuple for plain Tk widgets."""
     if not isinstance(token, (tuple, list)):
         return token
     return token[0 if str(mode).lower() == 'light' else 1]

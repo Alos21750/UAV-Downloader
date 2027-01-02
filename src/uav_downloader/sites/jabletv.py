@@ -172,9 +172,6 @@ class JableTVList(SiteUrlList_M3U8):
         if self.searchKeyWord is None: del ll[0]
         return ll
 
-    def getThumbnails(self):
-        return getattr(self, 'thumbnails', [])
-
     def loadPageAtIndex(self, index, sortby):
         if self.currentPage == index:
             if self.sortType is None: return
@@ -206,14 +203,6 @@ class JableTVBrowser:
         ('熱門影片', 'https://jable.tv/hot/'),
         ('新片上架', 'https://jable.tv/new-release/'),
     ]
-
-    # ── Hot section time filters ─────────────────────────────────────────
-    HOT_TIME_FILTERS = {
-        '所有時間': '',
-        '今日熱門': 't=today',
-        '本週熱門': 't=week',
-        '本月熱門': 't=month',
-    }
 
     # ── Sidebar tags (mirrors jable.tv left sidebar) ─────────────────────
     SIDEBAR_TAGS = {

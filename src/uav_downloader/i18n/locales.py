@@ -1966,6 +1966,129 @@ STATE_LABELS = {
     '封鎖/解析失敗': {'en': 'Blocked', 'th': 'ถูกบล็อก/อ่านไม่ได้', 'zh': '封鎖或解析失敗', 'zh-Hans': '封锁或解析失败', 'ja': 'ブロック'},
 }
 
+# Download list (ttk.Treeview) column headings and row menu.
+for _key, _labels in {
+    'dl_col_state': {
+        'en': 'State', 'zh': '狀態', 'zh-Hans': '状态', 'ja': '状態', 'th': 'สถานะ'},
+    'dl_col_title': {
+        'en': 'Title', 'zh': '名稱', 'zh-Hans': '名称', 'ja': 'タイトル', 'th': 'ชื่อเรื่อง'},
+    'dl_col_detail': {
+        'en': 'Details', 'zh': '詳細資料', 'zh-Hans': '详情', 'ja': '詳細', 'th': 'รายละเอียด'},
+    'dl_col_progress': {
+        'en': 'Progress', 'zh': '進度', 'zh-Hans': '进度', 'ja': '進捗', 'th': 'ความคืบหน้า'},
+    'dl_col_speed': {
+        'en': 'Speed', 'zh': '速度', 'zh-Hans': '速度', 'ja': '速度', 'th': 'ความเร็ว'},
+    'dl_col_actions': {
+        'en': 'Actions', 'zh': '操作', 'zh-Hans': '操作', 'ja': '操作', 'th': 'การจัดการ'},
+    'dl_menu_default': {
+        'en': 'Retry / Pause / Resume', 'zh': '重試 / 暫停 / 繼續',
+        'zh-Hans': '重试 / 暂停 / 继续', 'ja': '再試行 / 一時停止 / 再開',
+        'th': 'ลองใหม่ / พัก / ทำต่อ'},
+    'dl_menu_folder': {
+        'en': 'Open folder', 'zh': '開啟資料夾', 'zh-Hans': '打开文件夹',
+        'ja': 'フォルダーを開く', 'th': 'เปิดโฟลเดอร์'},
+    'dl_menu_diagnostics': {
+        'en': 'Copy diagnostics', 'zh': '複製診斷資訊', 'zh-Hans': '复制诊断信息',
+        'ja': '診断情報をコピー', 'th': 'คัดลอกข้อมูลวินิจฉัย'},
+    'dl_menu_remove': {
+        'en': 'Remove', 'zh': '移除', 'zh-Hans': '移除', 'ja': '削除', 'th': 'ลบ'},
+}.items():
+    for _language, _text in _labels.items():
+        STRINGS[_language][_key] = _text
+
+# Download feedback and selection-preview workflow copy. These keys live in
+# the workflow table above, which is English-only for several languages, so
+# Chinese/Japanese users saw English buttons and English "Started 0" status
+# text that vanished on the next one-second queue refresh.
+_DOWNLOAD_WORKFLOW_LOCALIZED = {
+    'en': {
+        'selection_preview_title': 'Review selected videos',
+        'selection_preview_desc': '{count} videos · verify names, site and options before continuing',
+        'selection_preview_empty': 'No videos are selected.',
+        'selection_preview_add': 'Add to Queue',
+        'selection_preview_download': 'Download Now',
+        'selection_preview_cancel': 'Cancel',
+        'selection_preview_more': '+{count} more selected items are included',
+        'selection_preview_resolution': 'Resolution',
+        'selection_preview_template': 'Filename template',
+        'queue_summary': 'Added {added} · duplicates {duplicates} · unsupported {unsupported}',
+        'queue_started_summary': 'Started {started} · duplicates {duplicates} · unsupported {unsupported}',
+        'queue_started_count': 'Started {n} download(s)',
+        'queue_nothing_to_start': 'There is nothing to download yet.',
+        'download_url_empty': 'Paste a video URL first, or pick videos in Browse.',
+        'crawl_nothing_found': 'No downloadable videos were found at that URL. Check that it is a video or listing page.',
+        'page_load_failed': 'Could not load page {page}. Check the network or proxy and try again.',
+        'no_more_pages': 'No more pages.',
+    },
+    'zh': {
+        'selection_preview_title': '確認所選影片',
+        'selection_preview_desc': '共 {count} 部影片 · 請確認名稱、站點與選項後繼續',
+        'selection_preview_empty': '尚未選擇任何影片。',
+        'selection_preview_add': '加入佇列',
+        'selection_preview_download': '立即下載',
+        'selection_preview_cancel': '取消',
+        'selection_preview_more': '另有 {count} 個已選項目已包含在內',
+        'selection_preview_resolution': '解析度',
+        'selection_preview_template': '檔名範本',
+        'queue_summary': '已加入 {added} · 重複 {duplicates} · 不支援 {unsupported}',
+        'queue_started_summary': '已開始 {started} · 重複 {duplicates} · 不支援 {unsupported}',
+        'queue_started_count': '已開始 {n} 個下載任務',
+        'queue_nothing_to_start': '沒有可開始的下載任務。',
+        'download_url_empty': '請先輸入或貼上影片網址，或在「瀏覽」頁選擇影片。',
+        'crawl_nothing_found': '沒有從此網址解析到可下載的影片，請確認貼上的是影片頁面或列表頁面網址。',
+        'page_load_failed': '第 {page} 頁載入失敗，請檢查網路或代理後重試。',
+        'no_more_pages': '已經是最後一頁了。',
+    },
+    'zh-Hans': {
+        'selection_preview_title': '确认所选视频',
+        'selection_preview_desc': '共 {count} 部视频 · 请确认名称、站点和选项后继续',
+        'selection_preview_empty': '尚未选择任何视频。',
+        'selection_preview_add': '加入队列',
+        'selection_preview_download': '立即下载',
+        'selection_preview_cancel': '取消',
+        'selection_preview_more': '另有 {count} 个已选项目已包含在内',
+        'selection_preview_resolution': '分辨率',
+        'selection_preview_template': '文件名模板',
+        'queue_summary': '已加入 {added} · 重复 {duplicates} · 不支持 {unsupported}',
+        'queue_started_summary': '已开始 {started} · 重复 {duplicates} · 不支持 {unsupported}',
+        'queue_started_count': '已开始 {n} 个下载任务',
+        'queue_nothing_to_start': '没有可开始的下载任务。',
+        'download_url_empty': '请先输入或粘贴视频网址，或在「浏览」页选择视频。',
+        'crawl_nothing_found': '没有从该网址解析到可下载的视频，请确认粘贴的是视频页面或列表页面网址。',
+        'page_load_failed': '第 {page} 页加载失败，请检查网络或代理后重试。',
+        'no_more_pages': '已经到最后一页了。',
+    },
+    'ja': {
+        'selection_preview_title': '選択した動画の確認',
+        'selection_preview_desc': '{count} 件の動画 · 名前・サイト・オプションを確認して続行してください',
+        'selection_preview_empty': '動画が選択されていません。',
+        'selection_preview_add': 'キューに追加',
+        'selection_preview_download': '今すぐダウンロード',
+        'selection_preview_cancel': 'キャンセル',
+        'selection_preview_more': '他 {count} 件の選択項目も含まれます',
+        'selection_preview_resolution': '解像度',
+        'selection_preview_template': 'ファイル名テンプレート',
+        'queue_summary': '追加 {added} · 重複 {duplicates} · 非対応 {unsupported}',
+        'queue_started_summary': '開始 {started} · 重複 {duplicates} · 非対応 {unsupported}',
+        'queue_started_count': '{n} 件のダウンロードを開始しました',
+        'queue_nothing_to_start': '開始できるダウンロードがありません。',
+        'download_url_empty': '動画 URL を入力または貼り付けるか、ブラウズで動画を選択してください。',
+        'crawl_nothing_found': 'この URL からダウンロード可能な動画を取得できませんでした。動画ページまたは一覧ページの URL を確認してください。',
+        'page_load_failed': '{page} ページを読み込めませんでした。ネットワークまたはプロキシを確認して再試行してください。',
+        'no_more_pages': 'これが最後のページです。',
+    },
+    'th': {
+        'queue_started_count': 'เริ่มดาวน์โหลด {n} รายการ',
+        'queue_nothing_to_start': 'ยังไม่มีรายการให้ดาวน์โหลด',
+        'download_url_empty': 'กรุณาวางหรือพิมพ์ URL วิดีโอ หรือเลือกวิดีโอจากหน้าค้นหา',
+        'crawl_nothing_found': 'ไม่พบวิดีโอที่ดาวน์โหลดได้จาก URL นี้ โปรดตรวจสอบว่าเป็นหน้าวิดีโอหรือหน้ารายการ',
+        'page_load_failed': 'โหลดหน้า {page} ไม่สำเร็จ โปรดตรวจสอบเครือข่ายหรือพร็อกซีแล้วลองอีกครั้ง',
+        'no_more_pages': 'นี่คือหน้าสุดท้ายแล้ว',
+    },
+}
+for _language, _strings in _DOWNLOAD_WORKFLOW_LOCALIZED.items():
+    STRINGS[_language].update(_strings)
+
 # Active language - set before GUI init
 _current_lang = 'en'
 

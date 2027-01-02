@@ -4,12 +4,11 @@
 import os
 import sys
 import threading
-import time
 import queue as _queue
 import tkinter as tk
 import tkinter.ttk as ttk
 import tkinter.filedialog
-from tkinter import simpledialog, messagebox
+from tkinter import messagebox
 import re
 import csv
 
@@ -293,9 +292,6 @@ class DownloadQueue(ttk.Treeview):
 
     def exists_url(self, url):
         return self.exists(self._iid(url))
-
-    def all_urls(self):
-        return [self.set(iid, '網址') for iid in self.get_children()]
 
     def save_csv(self, path):
         if not self.modified:
@@ -622,8 +618,6 @@ class MainWindow(tk.Tk):
         self._update_status()
 
     def _build_settings_tab(self, parent):
-        from uav_downloader.sites.base import speed_limiter
-
         outer = tk.Frame(parent, bg=BG, padx=40, pady=30)
         outer.pack(fill='both', expand=True)
 

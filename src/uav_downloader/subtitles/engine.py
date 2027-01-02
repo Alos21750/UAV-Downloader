@@ -244,13 +244,6 @@ RECOGNITION_PROFILES = {
     ),
 }
 
-# Compatibility mirrors retained for callers and old tests that import the
-# original single-model constants. Runtime selection uses RecognitionProfile.
-MODEL_NAME = RECOGNITION_PROFILES['fast'].model_name
-MODEL_URL = RECOGNITION_PROFILES['fast'].model_url
-MODEL_SHA256 = RECOGNITION_PROFILES['fast'].model_sha256
-MODEL_SIZE = RECOGNITION_PROFILES['fast'].model_size
-
 VAD_MODEL_NAME = 'ggml-silero-v6.2.0.bin'
 VAD_MODEL_URL = (
     'https://huggingface.co/ggml-org/whisper-vad/resolve/main/'
@@ -822,16 +815,6 @@ def _download_verified(url: str, destination: str, expected_size: int,
             os.remove(part)
         except FileNotFoundError:
             pass
-
-
-def _find_whisper_exe(folder: str) -> Optional[str]:
-    if not os.path.isdir(folder):
-        return None
-    for root, _dirs, files in os.walk(folder):
-        for filename in files:
-            if filename.lower() == 'whisper-cli.exe':
-                return os.path.join(root, filename)
-    return None
 
 
 def _verify_whisper_install(
