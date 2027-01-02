@@ -12,6 +12,7 @@ from uav_downloader.apps.downloads import (
     format_eta,
     load_url_file,
     next_schedule_epoch,
+    normalize_url_input,
     site_name,
     storage_preflight,
     video_code,
@@ -32,6 +33,67 @@ def test_extract_urls_deduplicates_and_strips_message_punctuation():
         'https://missav.ai/en/mdhg0020',
         'https://jable.tv/videos/abc-123/',
     ]
+
+
+def test_extract_urls_stops_at_full_width_punctuation_and_cjk_text():
+    text = (
+        '下載這個：https://missav.ai/en/mdhg0020。'
+        '備用（https://jable.tv/videos/abc-123/）'
+        '「https://supjav.com/12345.html」，請下載；'
+        'https://hanime1.me/watch?v=12345！'
+    )
+
+    assert extract_urls(text) == [
+        'https://missav.ai/en/mdhg0020',
+        'https://jable.tv/videos/abc-123/',
+        'https://supjav.com/12345.html',
+        'https://hanime1.me/watch?v=12345',
+    ]
+
+
+def test_normalize_url_input_extracts_only_an_unambiguous_url():
+    assert normalize_url_input('  https://jable.tv/videos/abc-123/  ') == (
+        'https://jable.tv/videos/abc-123/')
+    assert normalize_url_input('下載這個：https://missav.ai/en/mdhg0020。') == (
+        'https://missav.ai/en/mdhg0020')
+    assert normalize_url_input('') == ''
+    assert normalize_url_input('not a url') == 'not a url'
+    assert normalize_url_input(
+        'https://a.example/x https://b.example/y') == (
+        'https://a.example/x https://b.example/y')
+
+
+def test_download_url_accepts_pasted_message_punctuation(monkeypatch):
+    value = ['下載這個：https://missav.ai/en/mdhg0020。']
+    added, enqueued, messages = [], [], []
+    app = SimpleNamespace(
+        _dl_url_var=SimpleNamespace(
+            get=lambda: value[0], set=lambda text: value.__setitem__(0, text)),
+        _dest_var=SimpleNamespace(get=lambda: 'downloads'),
+        _dlmgr=SimpleNamespace(
+            add_item=lambda url, **kwargs: added.append((url, kwargs)),
+            enqueue=lambda url, dest, not_before=None: enqueued.append(
+                (url, dest, not_before)) or True),
+        _status_lbl=SimpleNamespace(
+            configure=lambda **kwargs: messages.append(kwargs.get('text'))),
+        _preflight_download_destination=lambda: True,
+    )
+    app._is_listing_url = lambda url: browse.ModernApp._is_listing_url(app, url)
+    monkeypatch.setattr(config, 'get_download_schedule', lambda: '')
+    monkeypatch.setattr(config, 'get_resolution_pref', lambda: 'highest')
+    monkeypatch.setattr(config, 'get_filename_template', lambda: '{title}')
+
+    browse.ModernApp._download_url(app)
+
+    assert added[0][0] == 'https://missav.ai/en/mdhg0020'
+    assert enqueued == [('https://missav.ai/en/mdhg0020', 'downloads', 0.0)]
+    assert value[0] == ''
+    assert messages == []
+
+    value[0] = 'https://a.example/x https://b.example/y'
+    browse.ModernApp._download_url(app)
+    assert len(enqueued) == 1
+    assert messages == [browse.T('url_not_supported')]
 
 
 def test_load_url_file_supports_text_csv_and_json(tmp_path):

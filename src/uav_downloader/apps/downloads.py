@@ -22,7 +22,13 @@ from urllib.parse import urlsplit
 from uav_downloader.core.video_identity import huangguo_video_code
 
 
-URL_RE = re.compile(r"https?://[^\s<>'\"]+", re.IGNORECASE)
+URL_RE = re.compile(
+    r"https?://[^\s<>'\"\u2018-\u201f\u2026\u3000-\u303f\uff00-\uffef]+",
+    re.IGNORECASE)
+# Full-width and CJK punctuation is never part of a supported video URL, but
+# people routinely paste links inside Chinese sentences or brackets. Stop the
+# match there instead of letting a trailing "。" or "，" invalidate the URL.
+_TRAILING_URL_PUNCTUATION = ".,;:!?)]}'\""
 TERMINAL_STATES = frozenset({
     '已下載', '未偵測到日語語音', '已取消', '網址錯誤',
 })
@@ -66,7 +72,7 @@ def extract_urls(text: object, *, max_urls: int = 5000) -> list[str]:
     seen: set[str] = set()
     urls: list[str] = []
     for match in URL_RE.finditer(str(text or '')):
-        url = match.group(0).rstrip(".,;:!?)]}'\"")
+        url = match.group(0).rstrip(_TRAILING_URL_PUNCTUATION)
         if len(url) > 2048 or url in seen:
             continue
         seen.add(url)
@@ -74,6 +80,21 @@ def extract_urls(text: object, *, max_urls: int = 5000) -> list[str]:
         if len(urls) >= max_urls:
             break
     return urls
+
+
+def normalize_url_input(text: object) -> str:
+    """Return the single URL a person typed or pasted into a one-line field.
+
+    Surrounding text and message punctuation such as “下載這個：URL。” are
+    common in chat copy; when exactly one URL is present, validate that URL.
+    Text with no URL or with several URLs stays unchanged so callers keep
+    reporting it as unsupported instead of silently picking one.
+    """
+    raw = str(text or '').strip()
+    if not raw:
+        return ''
+    urls = extract_urls(raw, max_urls=2)
+    return urls[0] if len(urls) == 1 else raw
 
 
 def load_url_file(path: str, *, max_urls: int = 5000) -> list[str]:
